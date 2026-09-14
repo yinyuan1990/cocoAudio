@@ -92,26 +92,27 @@ private fun App() {
 
     val inCall = call is WsClient.Call.Calling || call is WsClient.Call.InCall
     val online = presence?.let { it.first == deviceId && it.second } ?: false
-    val rssi = signal?.let { if (it.first == deviceId) it.second else null }
+    // 板子（不是手机）的网络状态：只认当前输入的这台设备、且在线时才显示
+    val sig = signal?.takeIf { it.deviceId == deviceId && online }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (inCall) {
-            InCallScreen(deviceId, call is WsClient.Call.InCall, onEnd = { stopCall(ctx) })
+            InCallScreen(deviceId, call is WsClient.Call.InCall, netText(sig), onEnd = { stopCall(ctx) })
         } else {
             DialerScreen(
                 deviceId = deviceId,
                 online = online,
-                rssi = if (online) rssi else null,
+                signal = sig,
                 onDigit = { if (deviceId.length < 10) deviceId += it },
                 onDelete = { if (deviceId.isNotEmpty()) deviceId = deviceId.dropLast(1) },
-                onCall = { if (needId()) startCall(ctx, deviceId) },
+                onCall = { if (needId() && !WsClient.isInCall()) startCall(ctx, deviceId) },
                 onSettings = { if (needId()) showSettings = true },
                 onWifi = { if (needId()) { WsClient.requestWifiScan(deviceId); Toast.makeText(ctx, "正在请求设备扫描 WiFi…", Toast.LENGTH_SHORT).show() } }
             )
         }
     }
 
-    if (showSettings) SettingsSheet(deviceId, onDismiss = { showSettings = false })
+    if (showSettings) SettingsSheet(deviceId, sig, onDismiss = { showSettings = false })
 
     // WiFi 扫描结果
     if (wifiList.isNotEmpty() && pwdSsid == null) {
@@ -157,7 +158,7 @@ private fun App() {
 
 @Composable
 private fun DialerScreen(
-    deviceId: String, online: Boolean, rssi: Int? = null,
+    deviceId: String, online: Boolean, signal: WsClient.DeviceSignal? = null,
     onDigit: (String) -> Unit, onDelete: () -> Unit, onCall: () -> Unit,
     onSettings: () -> Unit, onWifi: () -> Unit
 ) {
@@ -166,13 +167,15 @@ private fun DialerScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             CircleIcon("⚙") { onSettings() }
             Spacer(Modifier.weight(1f))
-            PresencePill(online, rssi)
+            PresencePill(online, signal)
             Spacer(Modifier.weight(1f))
             CircleIcon("📶") { onWifi() }
         }
         Spacer(Modifier.height(6.dp))
         Text("心声", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Blue)
-        Text("远程语音对讲", fontSize = 12.sp, color = Sub)
+        // 在线时这一行显示板子正在用的网络：Wi-Fi · 路由器名 / 4G · 运营商
+        val net = netText(signal)
+        Text(if (net != null) "设备网络：$net" else "远程语音对讲", fontSize = 12.sp, color = Sub)
         Spacer(Modifier.height(18.dp))
         // 号码
         Text(
@@ -230,7 +233,7 @@ private fun CircleIcon(glyph: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PresencePill(online: Boolean, rssi: Int? = null) {
+private fun PresencePill(online: Boolean, signal: WsClient.DeviceSignal? = null) {
     val c = if (online) Green else Red
     Row(
         Modifier.clip(RoundedCornerShape(20.dp)).background(c.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -239,14 +242,29 @@ private fun PresencePill(online: Boolean, rssi: Int? = null) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(c))
         Spacer(Modifier.width(8.dp))
         Text(if (online) "设备在线" else "不在线", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c)
-        if (online && rssi != null) {
+        if (online && signal != null) {
             Spacer(Modifier.width(10.dp))
-            SignalBars(level = signalLevel(rssi), color = c)
+            SignalBars(level = signalBars(signal), color = c)
             Spacer(Modifier.width(4.dp))
-            Text("${rssi}dBm", fontSize = 11.sp, color = c.copy(alpha = 0.8f))
+            // 药丸里只放网络类型（Wi-Fi / 4G），名称放在标题下面那一行
+            Text(netTypeLabel(signal.net) ?: "${signal.rssi}dBm", fontSize = 11.sp, color = c.copy(alpha = 0.8f))
         }
     }
 }
+
+/** "wifi" -> "Wi-Fi"，"4g" -> "4G"，其他 -> null */
+private fun netTypeLabel(net: String?): String? = when (net) { "wifi" -> "Wi-Fi"; "4g" -> "4G"; else -> null }
+
+/** 板子网络状态拼成一句："Wi-Fi · 家里路由器" / "4G · 中国移动"；没有类型信息（老固件）时给 null */
+private fun netText(s: WsClient.DeviceSignal?): String? {
+    if (s == null) return null
+    val type = netTypeLabel(s.net) ?: return null
+    val name = s.netName
+    return if (name.isNullOrEmpty()) type else "$type · $name"
+}
+
+/** 信号格数：v25 固件自己按 WiFi/4G 门槛算好 level；老固件没有 level 时按 WiFi dBm 估 */
+private fun signalBars(s: WsClient.DeviceSignal): Int = s.level ?: signalLevel(s.rssi)
 
 /** WiFi 信号强度(dBm) -> 1~4 格 */
 private fun signalLevel(rssi: Int): Int = when {
@@ -271,7 +289,7 @@ private fun SignalBars(level: Int, color: Color) {
 }
 
 @Composable
-private fun InCallScreen(deviceId: String, connected: Boolean, onEnd: () -> Unit) {
+private fun InCallScreen(deviceId: String, connected: Boolean, netText: String? = null, onEnd: () -> Unit) {
     var mic by remember { mutableStateOf(false) }                                   // true = 已静音
     var spk by remember { mutableStateOf(CallService.DEFAULT_SPEAKER_ON) }         // true = 免提(外放)
     var micVolume by remember { mutableStateOf(80f) }
@@ -283,6 +301,11 @@ private fun InCallScreen(deviceId: String, connected: Boolean, onEnd: () -> Unit
         Text(deviceId, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = Color.White)
         Spacer(Modifier.height(10.dp))
         Text(if (connected) "通话中" else "正在呼叫…", fontSize = 16.sp, color = Color(0x99EBEBF5))
+        if (netText != null) {
+            // 板子这一通走的网络（Wi-Fi · 路由器名 / 4G · 运营商）
+            Spacer(Modifier.height(6.dp))
+            Text("设备网络：$netText", fontSize = 13.sp, color = Color(0x80EBEBF5))
+        }
         Spacer(Modifier.weight(1f))
 
         // 通话中直接调设备两路音量：咪头（对方听到我们的）/ 喇叭（设备外放）
@@ -340,13 +363,20 @@ private fun CallCtrl(glyph: String, label: String, active: Boolean, onClick: () 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsSheet(deviceId: String, onDismiss: () -> Unit) {
+private fun SettingsSheet(deviceId: String, signal: WsClient.DeviceSignal?, onDismiss: () -> Unit) {
     var volume by remember { mutableStateOf(80f) }
     var speakerVolume by remember { mutableStateOf(50f) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg) {
         Column(Modifier.padding(24.dp).padding(bottom = 24.dp)) {
             Text("设备设置", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
             Text("设备 ID：$deviceId", fontSize = 12.sp, color = Sub)
+            // 板子当前网络：类型 · 名称 · 格数（离线 / 老固件没有类型信息时不显示）
+            val net = netText(signal)
+            if (signal != null && net != null) {
+                Text("当前网络：$net（信号 ${signalBars(signal)} 格，${signal.rssi} dBm）", fontSize = 12.sp, color = Sub)
+            } else {
+                Text("当前网络：设备不在线", fontSize = 12.sp, color = Sub)
+            }
             Spacer(Modifier.height(18.dp))
 
             Text("咪头音量  ${volume.toInt()}%", fontSize = 14.sp, color = Sub)
@@ -401,15 +431,20 @@ private fun SettingsSheet(deviceId: String, onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(14.dp))
 
+            // 联网方式：切 Wi-Fi = 只用 WiFi；切 4G = 4G 优先、没 4G 自动退 WiFi（v24 固件起）。当前在用的那个高亮
             Text("联网方式", fontSize = 14.sp, color = Sub)
             Spacer(Modifier.height(8.dp))
+            val onWifi = signal?.net == "wifi"
+            val on4g = signal?.net == "4g"
+            val activeColors = ButtonDefaults.filledTonalButtonColors(containerColor = Blue.copy(alpha = 0.15f), contentColor = Blue)
+            val idleColors = ButtonDefaults.filledTonalButtonColors()
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "wifi") }, modifier = Modifier.weight(1f)) { Text("切换 Wi-Fi") }
-                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "4g") }, modifier = Modifier.weight(1f)) { Text("切换 4G") }
+                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "wifi") }, modifier = Modifier.weight(1f),
+                    colors = if (onWifi) activeColors else idleColors) { Text(if (onWifi) "Wi-Fi（当前）" else "切换 Wi-Fi") }
+                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "4g") }, modifier = Modifier.weight(1f),
+                    colors = if (on4g) activeColors else idleColors) { Text(if (on4g) "4G（当前）" else "切换 4G") }
             }
             Spacer(Modifier.height(14.dp))
-            OutlinedButton(onClick = { WsClient.sendPairingGpio(deviceId, 0) }, modifier = Modifier.fillMaxWidth()) { Text("配对（点按）") }
-            Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { WsClient.sendFactoryReset(deviceId) },
                 modifier = Modifier.fillMaxWidth(),

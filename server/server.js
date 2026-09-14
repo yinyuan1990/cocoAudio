@@ -286,6 +286,9 @@ wss.on('connection', (ws, req) => {
   }
   ws.role = 'unknown'; ws.deviceId = null; ws.peer = null;
   newSession(ws, req);
+  // 某个客户端发来非法帧（如文本帧里有半个 UTF-8 字符 → 1007）时 ws 库会 emit error；没有监听者 Node 会把整个进程崩掉
+  // （2026-09-11 设备日志截断出半个汉字，服务器重启一次）。这里接住：记一条日志，只断这一个连接
+  ws.on('error', e => glog(`连接错误 ${ws.role}${ws.deviceId ? ' ' + ws.deviceId : ''}：${e.code || ''} ${e.message}`));
 
   ws.on('message', (data, isBinary) => {
     if (isBinary) {
@@ -317,7 +320,11 @@ wss.on('connection', (ws, req) => {
           if (m.state) ws.state = m.state;
           if (m.heap != null) ws.heap = m.heap;
           if (m.ble) ws.ble = m.ble;
-          apps.forEach(a => send(a, { type: 'device_signal', device_id: ws.deviceId, rssi: m.rssi, net: ws.net || null, state: ws.state || null }));
+          if (m.net_name != null) ws.netName = m.net_name;   // v25：WiFi 名 / 运营商
+          if (m.level != null) ws.level = m.level;           // v25：信号格数 0~4（板子按 WiFi/4G 各自门槛算好）
+          if (m.net_mode) ws.netMode = m.net_mode;           // v25：auto（4G 优先）/ wifi（App 手动指定）
+          apps.forEach(a => send(a, { type: 'device_signal', device_id: ws.deviceId, rssi: m.rssi, net: ws.net || null, state: ws.state || null,
+            net_name: ws.netName || null, level: ws.level ?? null, net_mode: ws.netMode || null }));
         }
         break;
       case 'device_state': {
@@ -337,7 +344,11 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'device_info':
-        if (ws.role === 'device') { ws.net = m.net || ws.net; ws.state = m.state || ws.state; apps.forEach(a => send(a, m)); }
+        if (ws.role === 'device') {
+          ws.net = m.net || ws.net; ws.state = m.state || ws.state;
+          if (m.net_name != null) ws.netName = m.net_name; if (m.level != null) ws.level = m.level; if (m.net_mode) ws.netMode = m.net_mode;
+          apps.forEach(a => send(a, m));
+        }
         break;
       case 'log_config':
         // 设备对 set_log 的回执，转给所有 App/后台看即可
@@ -357,6 +368,13 @@ wss.on('connection', (ws, req) => {
       case 'check_device_status':
         send(ws, { type: 'device_status', device_id: m.device_id, online: mode === 'echo' ? true : devices.has(m.device_id) }); break;
       case 'call_request': {
+        if (mode === 'relay') {
+          // 同一 App 连点呼叫键会在几十毫秒内发多个 call_request（2026-09-14 真机日志 0.14 秒 3 个）。
+          // 若本 App 已经和该设备配上对，后面的重复请求直接忽略，不再给设备发第二个 incoming_call
+          // （否则 v23 及更早固件会回 call_reject，把刚接通的那一通拆掉、App 显示忙、板子卡在通话态）
+          const dup = devices.get(m.device_id);
+          if (dup && dup.peer === ws && ws.peer === dup) { glog(`App[${ws.platform || '?'}] 重复呼叫 ${m.device_id}，忽略`); ev(ws, 'in', 'call_request', 'dup ignored'); break; }
+        }
         ws.callId = m.device_id; glog(`App[${ws.platform || '?'}] 呼叫 ${m.device_id}`); pushEvent('call', { device_id: m.device_id, state: 'calling' });
         if (mode === 'echo') { send(ws, { type: 'call_connected' }); ev(ws, 'out', 'call_connected', 'echo'); }
         else {
@@ -401,6 +419,10 @@ wss.on('connection', (ws, req) => {
       case 'mode_result':
         // 设备对 set_mode 的回执；success 且切到 bt_speaker 后设备会重启断网，属正常离线
         if (ws.role === 'device') { glog(`设备 ${ws.deviceId} 切换模式 ${m.mode}：${m.success ? '成功' : '失败 ' + (m.error || '')}${m.note ? '（' + m.note + '）' : ''}`); if (m.success && m.mode === 'bt_speaker') ws.offlineReason = 'bt_speaker'; apps.forEach(a => send(a, m)); }
+        break;
+      case 'network_result':
+        // 设备对 switch_network 的回执（v21+）；模式变了设备会重启按新模式联网，短暂离线属正常
+        if (ws.role === 'device') { glog(`设备 ${ws.deviceId} 网络模式 -> ${m.mode}${m.note ? '（' + m.note + '）' : ''}`); apps.forEach(a => send(a, m)); }
         break;
       case 'set_volume': case 'set_speaker_volume': case 'factory_reset': case 'switch_network': case 'pairing_gpio': case 'set_log': case 'get_state': case 'set_mode':
         if (mode === 'relay') { const d = devices.get(m.device_id); if (d) { send(d, m); ev(d, 'out', m.type, JSON.stringify(m).slice(0, 120)); } } break;

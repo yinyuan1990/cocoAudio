@@ -12,7 +12,19 @@ final class WSClient: NSObject, ObservableObject {
     @Published var connected = false
     @Published var callState: CallState = .idle
     @Published var deviceOnline: (id: String, online: Bool)? = nil
-    @Published var deviceSignal: (id: String, rssi: Int)? = nil
+    /// 设备（板子，不是手机）的网络状态，由设备心跳经服务器 device_signal 转发：
+    /// rssi 信号 dBm；net "wifi"/"4g"；netName WiFi 名 / 运营商（v25 固件起）；
+    /// level 板子按自己网络门槛算好的 1~4 格（0 = 无信号）；netMode "auto"(4G 优先)/"wifi"(App 手动指定只用 WiFi)
+    struct DeviceSignal: Equatable {
+        let id: String; let rssi: Int; let net: String?; let netName: String?; let level: Int?; let netMode: String?
+        /// "Wi-Fi" / "4G"；老固件没有类型信息时 nil
+        var typeLabel: String? { net == "wifi" ? "Wi-Fi" : net == "4g" ? "4G" : nil }
+        /// "Wi-Fi · 家里路由器" / "4G · 中国移动"
+        var text: String? { guard let t = typeLabel else { return nil }; if let n = netName, !n.isEmpty { return "\(t) · \(n)" }; return t }
+        /// 信号格数：优先板子给的 level，老固件按 WiFi dBm 估
+        var bars: Int { if let l = level { return l }; return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1 }
+    }
+    @Published var deviceSignal: DeviceSignal? = nil
     @Published var wifiList: [[String: Any]] = []
 
     var onAudioReceived: ((Data) -> Void)?
@@ -61,7 +73,12 @@ final class WSClient: NSObject, ObservableObject {
             case "device_status": self.deviceOnline = (obj["device_id"] as? String ?? "", obj["online"] as? Bool ?? false)
             case "device_online": self.deviceOnline = (obj["device_id"] as? String ?? "", true)
             case "device_offline": self.deviceOnline = (obj["device_id"] as? String ?? "", false)
-            case "device_signal": self.deviceSignal = (obj["device_id"] as? String ?? "", obj["rssi"] as? Int ?? 0)
+            case "device_signal":
+                // 服务器用 JSON null 表示"没有"，as? String 对 NSNull 会得到 nil，正好
+                let name = (obj["net_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                self.deviceSignal = DeviceSignal(id: obj["device_id"] as? String ?? "", rssi: obj["rssi"] as? Int ?? 0,
+                                                 net: obj["net"] as? String, netName: name,
+                                                 level: obj["level"] as? Int, netMode: obj["net_mode"] as? String)
             case "call_connected": self.callState = .inCall
             case "call_ended": self.callState = .ended("已结束")
             case "call_result":
@@ -80,7 +97,11 @@ final class WSClient: NSObject, ObservableObject {
     }
 
     func checkDeviceStatus(_ id: String) { guard !id.isEmpty else { return }; sendJson(["type": "check_device_status", "device_id": id]) }
-    func callDevice(_ id: String) { activeDeviceId = id; callState = .calling; sendJson(["type": "call_request", "device_id": id]) }
+    /// 发起呼叫；已在呼叫/通话中则忽略（防止连点呼叫键几十毫秒内发出多个 call_request 把刚接通的一通拆掉）
+    func callDevice(_ id: String) {
+        if isInCall { return }
+        activeDeviceId = id; callState = .calling; sendJson(["type": "call_request", "device_id": id])
+    }
     func endCall() { activeDeviceId = nil; callState = .idle; sendJson(["type": "call_end"]) }
     func requestWifiScan(_ id: String) { wifiList = []; sendJson(["type": "wifi_scan", "device_id": id]) }
     func clearWifi() { wifiList = [] }
@@ -89,8 +110,6 @@ final class WSClient: NSObject, ObservableObject {
     func sendSpeakerVolume(_ id: String, _ v: Int) { sendJson(["type": "set_speaker_volume", "device_id": id, "volume": v]) }
     func sendFactoryReset(_ id: String) { sendJson(["type": "factory_reset", "device_id": id]) }
     func sendSwitchNetwork(_ id: String, _ mode: String) { sendJson(["type": "switch_network", "device_id": id, "mode": mode]) }
-    func sendPairingGpio(_ id: String, _ level: Int) { sendJson(["type": "pairing_gpio", "device_id": id, "level": level]) }
-
     func sendAudio(_ data: Data) { task?.send(.data(data)) { _ in } }
 
     func disconnect() { task?.cancel(with: .goingAway, reason: nil); task = nil; connected = false }

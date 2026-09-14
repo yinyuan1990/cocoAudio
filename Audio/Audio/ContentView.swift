@@ -18,18 +18,19 @@ struct ContentView: View {
 
     private var inCall: Bool { ws.callState == .calling || ws.callState == .inCall }
     private var online: Bool { if let p = ws.deviceOnline { return p.id == deviceId && p.online }; return false }
-    private var rssi: Int? { if online, let s = ws.deviceSignal, s.id == deviceId { return s.rssi }; return nil }
+    /// 板子（不是手机）的网络状态：只认当前输入的这台设备、且在线时才显示
+    private var signal: WSClient.DeviceSignal? { if online, let s = ws.deviceSignal, s.id == deviceId { return s }; return nil }
 
     var body: some View {
         ZStack {
             bgColor.ignoresSafeArea()
             if inCall {
-                InCallView(deviceId: deviceId, connected: ws.callState == .inCall,
+                InCallView(deviceId: deviceId, connected: ws.callState == .inCall, netText: signal?.text,
                            onMute: { controller.setMuted($0) },
                            onSpeaker: { controller.setSpeaker($0) },
                            onEnd: { ws.endCall() })
             } else {
-                DialerView(deviceId: $deviceId, online: online, rssi: rssi,
+                DialerView(deviceId: $deviceId, online: online, signal: signal,
                            onCall: { if deviceId.count >= 6 { ws.ensureConnected(); ws.callDevice(deviceId) } },
                            onSettings: { if deviceId.count >= 6 { showSettings = true } },
                            onWifi: { if deviceId.count >= 6 { ws.requestWifiScan(deviceId); showWifi = true } })
@@ -41,7 +42,7 @@ struct ContentView: View {
             else if case .ended = state { controller.stopAudio() }
             else if state == .idle { controller.stopAudio() }
         }
-        .sheet(isPresented: $showSettings) { SettingsView(deviceId: deviceId) }
+        .sheet(isPresented: $showSettings) { SettingsView(deviceId: deviceId, signal: signal) }
         .sheet(isPresented: $showWifi) { WifiView(deviceId: deviceId) }
     }
 }
@@ -94,7 +95,7 @@ private struct WifiView: View {
 private struct DialerView: View {
     @Binding var deviceId: String
     let online: Bool
-    let rssi: Int?
+    let signal: WSClient.DeviceSignal?
     let onCall: () -> Void
     let onSettings: () -> Void
     let onWifi: () -> Void
@@ -118,7 +119,8 @@ private struct DialerView: View {
             .padding(.horizontal, 20).padding(.top, 12)
 
             Text("心声").font(.system(size: 22, weight: .bold)).foregroundColor(blue).padding(.top, 8)
-            Text("远程语音对讲").font(.system(size: 12)).foregroundColor(sub)
+            // 在线时这一行显示板子正在用的网络：Wi-Fi · 路由器名 / 4G · 运营商
+            Text(signal?.text.map { "设备网络：\($0)" } ?? "远程语音对讲").font(.system(size: 12)).foregroundColor(sub)
 
             Text(deviceId.isEmpty ? "输入设备 ID" : deviceId)
                 .font(.system(size: deviceId.isEmpty ? 22 : 40, weight: .semibold))
@@ -153,14 +155,6 @@ private struct DialerView: View {
         }
     }
 
-    /// WiFi 信号强度(dBm) -> 1~4 格
-    private func signalLevel(_ r: Int) -> Int {
-        if r >= -55 { return 4 }
-        if r >= -65 { return 3 }
-        if r >= -75 { return 2 }
-        return 1
-    }
-
     /// 画出来的 4 格信号条
     private func signalBars(level: Int, color: Color) -> some View {
         HStack(alignment: .bottom, spacing: 2) {
@@ -177,9 +171,10 @@ private struct DialerView: View {
         return HStack(spacing: 8) {
             Circle().fill(c).frame(width: 8, height: 8)
             Text(online ? "设备在线" : "不在线").font(.system(size: 13, weight: .semibold)).foregroundColor(c)
-            if online, let r = rssi {
-                signalBars(level: signalLevel(r), color: c).padding(.leading, 2)
-                Text("\(r)dBm").font(.system(size: 11)).foregroundColor(c.opacity(0.8))
+            if online, let s = signal {
+                signalBars(level: s.bars, color: c).padding(.leading, 2)
+                // 药丸里只放网络类型（Wi-Fi / 4G），名称放在标题下面那一行；老固件没类型就显示 dBm
+                Text(s.typeLabel ?? "\(s.rssi)dBm").font(.system(size: 11)).foregroundColor(c.opacity(0.8))
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -209,6 +204,7 @@ private struct DialerView: View {
 private struct InCallView: View {
     let deviceId: String
     let connected: Bool
+    let netText: String?
     let onMute: (Bool) -> Void
     let onSpeaker: (Bool) -> Void
     let onEnd: () -> Void
@@ -224,6 +220,10 @@ private struct InCallView: View {
                 Spacer().frame(height: 96)
                 Text(deviceId).font(.system(size: 34, weight: .medium)).foregroundColor(.white)
                 Text(connected ? "通话中" : "正在呼叫…").font(.system(size: 16)).foregroundColor(Color(white: 0.9, opacity: 0.6)).padding(.top, 10)
+                if let n = netText {
+                    // 板子这一通走的网络（Wi-Fi · 路由器名 / 4G · 运营商）
+                    Text("设备网络：\(n)").font(.system(size: 13)).foregroundColor(Color(white: 0.9, opacity: 0.5)).padding(.top, 6)
+                }
                 Spacer()
 
                 // 通话中直接调设备两路音量：咪头（对方听到我们的）/ 喇叭（设备外放）
@@ -276,6 +276,7 @@ private struct InCallView: View {
 
 private struct SettingsView: View {
     let deviceId: String
+    let signal: WSClient.DeviceSignal?
     @Environment(\.dismiss) private var dismiss
     @State private var volume: Double = 80
     @State private var speakerVolume: Double = 50
@@ -283,6 +284,18 @@ private struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                Section("设备") {
+                    HStack { Text("设备 ID"); Spacer(); Text(deviceId).foregroundColor(.secondary) }
+                    // 板子当前网络：类型 · 名称 · 格数（离线 / 老固件没有类型信息时提示不在线）
+                    HStack {
+                        Text("当前网络"); Spacer()
+                        if let s = signal, let t = s.text {
+                            Text("\(t)（\(s.bars) 格，\(s.rssi) dBm）").foregroundColor(.secondary).font(.footnote)
+                        } else {
+                            Text("设备不在线").foregroundColor(.secondary)
+                        }
+                    }
+                }
                 Section("咪头音量  \(Int(volume))%") {
                     Slider(value: $volume, in: 0...100, step: 5) { editing in
                         if !editing { WSClient.shared.sendVolume(deviceId, Int(volume)) }
@@ -293,17 +306,27 @@ private struct SettingsView: View {
                         if !editing { WSClient.shared.sendSpeakerVolume(deviceId, Int(speakerVolume)) }
                     }.tint(blue)
                 }
+                // 切 Wi-Fi = 只用 WiFi；切 4G = 4G 优先、没 4G 自动退 WiFi（v24 固件起）。当前在用的那个打勾
                 Section("联网方式") {
-                    Button("切换 Wi-Fi") { WSClient.shared.sendSwitchNetwork(deviceId, "wifi") }
-                    Button("切换 4G") { WSClient.shared.sendSwitchNetwork(deviceId, "4g") }
+                    netButton("Wi-Fi", mode: "wifi", active: signal?.net == "wifi")
+                    netButton("4G", mode: "4g", active: signal?.net == "4g")
                 }
                 Section("设备操作") {
-                    Button("配对（点按）") { WSClient.shared.sendPairingGpio(deviceId, 0) }
                     Button("复位（恢复出厂）", role: .destructive) { WSClient.shared.sendFactoryReset(deviceId) }
                 }
             }
             .navigationTitle("设备设置")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+
+    private func netButton(_ label: String, mode: String, active: Bool) -> some View {
+        Button { WSClient.shared.sendSwitchNetwork(deviceId, mode) } label: {
+            HStack {
+                Text(active ? "\(label)（当前）" : "切换 \(label)").foregroundColor(active ? blue : .primary)
+                Spacer()
+                if active { Image(systemName: "checkmark").foregroundColor(blue) }
+            }
         }
     }
 }

@@ -35,9 +35,14 @@ object WsClient {
     val deviceOnline: StateFlow<Pair<String, Boolean>?> = _deviceOnline
     private val _wifiList = MutableStateFlow<List<JSONObject>>(emptyList())
     val wifiList: StateFlow<List<JSONObject>> = _wifiList
-    /** 设备当前 WiFi 信号强度 (device_id to rssi dBm)，由设备心跳上报 */
-    private val _deviceSignal = MutableStateFlow<Pair<String, Int>?>(null)
-    val deviceSignal: StateFlow<Pair<String, Int>?> = _deviceSignal
+    /**
+     * 设备（板子，不是手机）当前的网络状态，由设备心跳经服务器 device_signal 转发：
+     * rssi = 信号 dBm；net = "wifi"/"4g"；netName = WiFi 名 / 运营商（v25 固件起）；
+     * level = 板子按自己网络门槛算好的 1~4 格（0 = 无信号）；netMode = "auto"(4G 优先)/"wifi"(App 手动指定只用 WiFi)
+     */
+    data class DeviceSignal(val deviceId: String, val rssi: Int, val net: String?, val netName: String?, val level: Int?, val netMode: String?)
+    private val _deviceSignal = MutableStateFlow<DeviceSignal?>(null)
+    val deviceSignal: StateFlow<DeviceSignal?> = _deviceSignal
 
     var onAudioReceived: ((ByteArray) -> Unit)? = null
 
@@ -66,7 +71,9 @@ object WsClient {
     }
 
     fun checkDeviceStatus(id: String) { if (id.isEmpty()) return; sendJson { put("type", "check_device_status"); put("device_id", id) } }
+    /** 发起呼叫；已在呼叫/通话中则忽略（防止连点呼叫键几十毫秒内发出多个 call_request 把刚接通的一通拆掉） */
     fun callDevice(id: String) {
+        if (isInCall()) { Log.w(TAG, "已在呼叫/通话中，忽略重复呼叫 $id"); return }
         if (sendJson { put("type", "call_request"); put("device_id", id) }) {
             activeDeviceId = id; _call.value = Call.Calling
         }
@@ -80,8 +87,6 @@ object WsClient {
     fun sendSpeakerVolume(id: String, v: Int) { sendJson { put("type", "set_speaker_volume"); put("device_id", id); put("volume", v) } }
     fun sendFactoryReset(id: String) { sendJson { put("type", "factory_reset"); put("device_id", id) } }
     fun sendSwitchNetwork(id: String, mode: String) { sendJson { put("type", "switch_network"); put("device_id", id); put("mode", mode) } }
-    fun sendPairingGpio(id: String, level: Int) { sendJson { put("type", "pairing_gpio"); put("device_id", id); put("level", level) } }
-
     fun clearWifiList() { _wifiList.value = emptyList() }
 
     fun sendAudio(data: ByteArray) { ws?.takeIf { isOnline() }?.send(data.toByteString(0, data.size)) }
@@ -103,7 +108,14 @@ object WsClient {
                 "device_status" -> _deviceOnline.value = json.optString("device_id") to json.optBoolean("online")
                 "device_online" -> _deviceOnline.value = json.optString("device_id") to true
                 "device_offline" -> _deviceOnline.value = json.optString("device_id") to false
-                "device_signal" -> _deviceSignal.value = json.optString("device_id") to json.optInt("rssi")
+                "device_signal" -> _deviceSignal.value = DeviceSignal(
+                    deviceId = json.optString("device_id"),
+                    rssi = json.optInt("rssi"),
+                    net = optStr(json, "net"),
+                    netName = optStr(json, "net_name"),
+                    level = if (json.has("level") && !json.isNull("level")) json.optInt("level") else null,
+                    netMode = optStr(json, "net_mode")
+                )
                 "call_connected" -> _call.value = Call.InCall
                 "call_ended" -> _call.value = Call.Ended("已结束")
                 "call_result" -> if (!json.optBoolean("success", true)) { _call.value = Call.Ended(json.optString("error", "呼叫失败")) }
@@ -119,6 +131,10 @@ object WsClient {
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { Log.w(TAG, "连接关闭 code=$code $reason"); handleClose() }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { Log.w(TAG, "连接失败: ${t.message}"); handleClose() }
     }
+
+    /** JSON 里的字符串字段：缺失 / null / 空串都当 null（org.json 的 optString 会把 null 变成 "null" 字符串） */
+    private fun optStr(json: JSONObject, key: String): String? =
+        if (!json.has(key) || json.isNull(key)) null else json.optString(key).takeIf { it.isNotEmpty() }
 
     private fun handleClose() {
         ws = null

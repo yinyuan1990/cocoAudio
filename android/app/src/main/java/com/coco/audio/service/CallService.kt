@@ -94,6 +94,8 @@ class CallService : Service() {
             ACTION_START -> {
                 val id = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
                 startForeground(NOTIF_ID, notification("正在呼叫 $id"))
+                // 连点呼叫键会在服务已启动后再次收到 ACTION_START，这里只认第一次，避免重复 call_request
+                if (WsClient.isInCall()) { Log.w(TAG, "已在呼叫/通话中，忽略重复的 ACTION_START"); return START_NOT_STICKY }
                 scope.launch {
                     WsClient.ensureConnected()
                     var tries = 0
