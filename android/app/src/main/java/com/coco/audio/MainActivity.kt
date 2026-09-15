@@ -707,12 +707,7 @@ private fun SettingsSheet(deviceId: String, signal: WsClient.DeviceSignal?, onDi
                 FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "4g") }, modifier = Modifier.weight(1f),
                     colors = if (on4g) activeColors else idleColors) { Text(if (on4g) "4G（当前）" else "切换 4G") }
             }
-            Spacer(Modifier.height(14.dp))
-            Button(
-                onClick = { WsClient.sendFactoryReset(deviceId) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Red.copy(alpha = 0.12f), contentColor = Red)
-            ) { Text("复位（恢复出厂）") }
+            // "复位（恢复出厂）"按钮已按客户要求（2026-09-15 20:02）去掉；服务器/板子仍支持 factory_reset 指令，后台可发
         }
     }
 }

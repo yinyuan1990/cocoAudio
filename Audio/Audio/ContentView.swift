@@ -344,9 +344,7 @@ private struct SettingsView: View {
                     netButton("Wi-Fi", mode: "wifi", active: signal?.net == "wifi")
                     netButton("4G", mode: "4g", active: signal?.net == "4g")
                 }
-                Section("设备操作") {
-                    Button("复位（恢复出厂）", role: .destructive) { WSClient.shared.sendFactoryReset(deviceId) }
-                }
+                // "复位（恢复出厂）"已按客户要求（2026-09-15）去掉；服务器/板子仍支持 factory_reset 指令，后台可发
             }
             .navigationTitle("设备设置")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
