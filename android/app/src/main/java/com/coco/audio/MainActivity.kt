@@ -92,9 +92,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && WsClient.isInCall() && !isInPictureInPictureMode) {
-            pipParams()?.let { enterPictureInPictureMode(it) }
-        }
+        enterPip()
+    }
+
+    /** 通话页左上角"缩小"按钮 / 按 Home 都走这里：缩成小浮窗。低于 Android 8.0 或没在通话中：什么都不做 */
+    fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !WsClient.isInCall() || isInPictureInPictureMode) return false
+        val p = pipParams() ?: return false
+        return try { enterPictureInPictureMode(p) } catch (e: IllegalStateException) { false }   // 个别 ROM 关了画中画权限会抛
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -157,7 +162,11 @@ private fun App(inPip: Boolean = false) {
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (inCall) {
-            InCallScreen(deviceId, call is WsClient.Call.InCall, netText(sig), onEnd = { stopCall(ctx) })
+            InCallScreen(deviceId, call is WsClient.Call.InCall, netText(sig), onEnd = { stopCall(ctx) },
+                onShrink = {
+                    val ok = (ctx as? MainActivity)?.enterPip() ?: false
+                    if (!ok) Toast.makeText(ctx, if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) "这台手机系统太老，不支持小窗" else "缩小失败：请在系统设置里允许“心声”使用画中画", Toast.LENGTH_LONG).show()
+                })
         } else {
             DialerScreen(
                 deviceId = deviceId,
@@ -452,13 +461,21 @@ private fun SignalBars(level: Int, color: Color) {
 }
 
 @Composable
-private fun InCallScreen(deviceId: String, connected: Boolean, netText: String? = null, onEnd: () -> Unit) {
+private fun InCallScreen(deviceId: String, connected: Boolean, netText: String? = null, onEnd: () -> Unit, onShrink: () -> Unit = {}) {
     var mic by remember { mutableStateOf(false) }                                   // true = 已静音
     var spk by remember { mutableStateOf(CallService.DEFAULT_SPEAKER_ON) }         // true = 免提(外放)
     var micVolume by remember { mutableStateOf(80f) }
     var speakerVolume by remember { mutableStateOf(50f) }
+    Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
+    // 左上角"缩小"（像微信通话页）：缩成小浮窗，切到别的 App 也在；点浮窗两下回来
+    Row(
+        Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 52.dp)
+            .clip(RoundedCornerShape(16.dp)).background(Color(0x33FFFFFF)).clickable { onShrink() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) { Text("⤡", fontSize = 14.sp, color = Color.White); Spacer(Modifier.width(4.dp)); Text("缩小", fontSize = 13.sp, color = Color.White) }
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(top = 96.dp, bottom = 46.dp),
+        Modifier.fillMaxSize().padding(top = 96.dp, bottom = 46.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(deviceId, fontSize = 34.sp, fontWeight = FontWeight.Medium, color = Color.White)
@@ -489,6 +506,7 @@ private fun InCallScreen(deviceId: String, connected: Boolean, netText: String? 
             contentAlignment = Alignment.Center
         ) { Text("📵", fontSize = 30.sp) }
     }
+    }   // Box
 }
 
 /** 通话页深色底上的音量滑块，松手时才发送指令 */
