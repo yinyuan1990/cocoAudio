@@ -701,11 +701,33 @@ private fun SettingsSheet(deviceId: String, signal: WsClient.DeviceSignal?, onDi
             val on4g = signal?.net == "4g"
             val activeColors = ButtonDefaults.filledTonalButtonColors(containerColor = Blue.copy(alpha = 0.15f), contentColor = Blue)
             val idleColors = ButtonDefaults.filledTonalButtonColors()
+            // 点了先弹框确认再发（客户 2026-09-15 要求）：切换会让设备重启重新联网，误点代价大
+            var confirmMode by remember { mutableStateOf<String?>(null) }
+            val ctx = LocalContext.current
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "wifi") }, modifier = Modifier.weight(1f),
-                    colors = if (onWifi) activeColors else idleColors) { Text(if (onWifi) "Wi-Fi（当前）" else "切换 Wi-Fi") }
-                FilledTonalButton(onClick = { WsClient.sendSwitchNetwork(deviceId, "4g") }, modifier = Modifier.weight(1f),
-                    colors = if (on4g) activeColors else idleColors) { Text(if (on4g) "4G（当前）" else "切换 4G") }
+                FilledTonalButton(onClick = { if (onWifi) Toast.makeText(ctx, "设备已经在用 Wi-Fi", Toast.LENGTH_SHORT).show() else confirmMode = "wifi" },
+                    modifier = Modifier.weight(1f), colors = if (onWifi) activeColors else idleColors) { Text(if (onWifi) "Wi-Fi（当前）" else "切换 Wi-Fi") }
+                FilledTonalButton(onClick = { if (on4g) Toast.makeText(ctx, "设备已经在用 4G", Toast.LENGTH_SHORT).show() else confirmMode = "4g" },
+                    modifier = Modifier.weight(1f), colors = if (on4g) activeColors else idleColors) { Text(if (on4g) "4G（当前）" else "切换 4G") }
+            }
+            confirmMode?.let { mode ->
+                val toWifi = mode == "wifi"
+                AlertDialog(
+                    onDismissRequest = { confirmMode = null },
+                    title = { Text(if (toWifi) "切换到 Wi-Fi？" else "切换到 4G？") },
+                    text = {
+                        Text(if (toWifi) "设备将只用 Wi-Fi 联网（4G 模块只保留接电话）。切换后设备会重启重新联网，大约离线 20 秒。"
+                             else "设备将 4G 优先联网（有 4G 模块走 4G，没有才用 Wi-Fi）。切换后设备会重启重新联网，大约离线 20 秒。",
+                            fontSize = 14.sp, color = Ink)
+                    },
+                    confirmButton = {
+                        Button(colors = ButtonDefaults.buttonColors(containerColor = Blue), onClick = {
+                            WsClient.sendSwitchNetwork(deviceId, mode); confirmMode = null
+                            Toast.makeText(ctx, "已发送，设备正在切换…", Toast.LENGTH_SHORT).show()
+                        }) { Text("确定切换") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmMode = null }) { Text("取消") } }
+                )
             }
             // "复位（恢复出厂）"按钮已按客户要求（2026-09-15 20:02）去掉；服务器/板子仍支持 factory_reset 指令，后台可发
         }

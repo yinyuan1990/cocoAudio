@@ -302,6 +302,7 @@ private struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var volume: Double = 80
     @State private var speakerVolume: Double = 50
+    @State private var confirmMode: String? = nil   // 点了"切换 Wi-Fi / 4G"后待确认的目标（客户 2026-09-15 要求先弹框）
 
     var body: some View {
         NavigationView {
@@ -348,11 +349,20 @@ private struct SettingsView: View {
             }
             .navigationTitle("设备设置")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            // 切换前确认：切换会让设备重启重新联网，误点代价大
+            .alert(confirmMode == "wifi" ? "切换到 Wi-Fi？" : "切换到 4G？", isPresented: Binding(get: { confirmMode != nil }, set: { if !$0 { confirmMode = nil } })) {
+                Button("确定切换") { if let m = confirmMode { WSClient.shared.sendSwitchNetwork(deviceId, m) }; confirmMode = nil }
+                Button("取消", role: .cancel) { confirmMode = nil }
+            } message: {
+                Text(confirmMode == "wifi"
+                     ? "设备将只用 Wi-Fi 联网（4G 模块只保留接电话）。切换后设备会重启重新联网，大约离线 20 秒。"
+                     : "设备将 4G 优先联网（有 4G 模块走 4G，没有才用 Wi-Fi）。切换后设备会重启重新联网，大约离线 20 秒。")
+            }
         }
     }
 
     private func netButton(_ label: String, mode: String, active: Bool) -> some View {
-        Button { WSClient.shared.sendSwitchNetwork(deviceId, mode) } label: {
+        Button { if !active { confirmMode = mode } } label: {
             HStack {
                 Text(active ? "\(label)（当前）" : "切换 \(label)").foregroundColor(active ? blue : .primary)
                 Spacer()
