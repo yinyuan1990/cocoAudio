@@ -373,12 +373,11 @@ private fun DialerScreen(
             // 右上角是"给设备配 WiFi"的按钮，不是状态。以前用 📶 图标，和药丸里的 "Wi-Fi" 状态字看着重复，改成文字
             CircleLabel("配网") { onWifi() }
         }
-        Spacer(Modifier.height(6.dp))
-        Text("心声", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Blue)
-        // 在线时这一行显示板子正在用的网络：Wi-Fi · 路由器名 / 4G · 运营商
-        val net = netText(signal)
-        Text(if (net != null) "设备网络：$net" else "远程语音对讲", fontSize = 12.sp, color = Sub)
-        Spacer(Modifier.height(18.dp))
+        // 药丸下面只放网络名（路由器名 / 运营商）；类型 Wi-Fi/4G 药丸里已有，"心声"标题与"设备网络："前缀按客户要求去掉（2026-09-15）
+        val name = signal?.netName?.takeIf { it.isNotEmpty() && online }
+        Spacer(Modifier.height(4.dp))
+        Text(name ?: "", fontSize = 12.sp, color = Sub)
+        Spacer(Modifier.height(24.dp))
         // 号码
         Text(
             if (deviceId.isEmpty()) "输入设备 ID" else deviceId,
@@ -556,9 +555,9 @@ private fun InCallScreen(deviceId: String, connected: Boolean, netText: String? 
         Spacer(Modifier.height(10.dp))
         Text(if (connected) "通话中" else "正在呼叫…", fontSize = 16.sp, color = Color(0x99EBEBF5))
         if (netText != null) {
-            // 板子这一通走的网络（Wi-Fi · 路由器名 / 4G · 运营商）
+            // 板子这一通走的网络（Wi-Fi · 路由器名 / 4G · 运营商），不带"设备网络："前缀
             Spacer(Modifier.height(6.dp))
-            Text("设备网络：$netText", fontSize = 13.sp, color = Color(0x80EBEBF5))
+            Text(netText, fontSize = 13.sp, color = Color(0x80EBEBF5))
         }
         Spacer(Modifier.weight(1f))
 

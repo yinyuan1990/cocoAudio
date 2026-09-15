@@ -136,9 +136,8 @@ private struct DialerView: View {
             }
             .padding(.horizontal, 20).padding(.top, 12)
 
-            Text("心声").font(.system(size: 22, weight: .bold)).foregroundColor(blue).padding(.top, 8)
-            // 在线时这一行显示板子正在用的网络：Wi-Fi · 路由器名 / 4G · 运营商
-            Text(signal?.text.map { "设备网络：\($0)" } ?? "远程语音对讲").font(.system(size: 12)).foregroundColor(sub)
+            // 药丸下面只放网络名（路由器名 / 运营商）；类型药丸里已有，"心声"标题与"设备网络："前缀按客户要求去掉（2026-09-15）
+            Text((signal?.netName).flatMap { $0.isEmpty ? nil : $0 } ?? " ").font(.system(size: 12)).foregroundColor(sub).padding(.top, 4)
 
             Text(deviceId.isEmpty ? "输入设备 ID" : deviceId)
                 .font(.system(size: deviceId.isEmpty ? 22 : 40, weight: .semibold))
@@ -244,7 +243,7 @@ private struct InCallView: View {
                 Text(connected ? "通话中" : "正在呼叫…").font(.system(size: 16)).foregroundColor(Color(white: 0.9, opacity: 0.6)).padding(.top, 10)
                 if let n = netText {
                     // 板子这一通走的网络（Wi-Fi · 路由器名 / 4G · 运营商）
-                    Text("设备网络：\(n)").font(.system(size: 13)).foregroundColor(Color(white: 0.9, opacity: 0.5)).padding(.top, 6)
+                    Text(n).font(.system(size: 13)).foregroundColor(Color(white: 0.9, opacity: 0.5)).padding(.top, 6)
                 }
                 Spacer()
 
