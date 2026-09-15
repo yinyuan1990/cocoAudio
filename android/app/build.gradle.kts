@@ -13,8 +13,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // 每发一版 versionCode 必须 +1（后台「App 更新」页填的就是这个整数）；versionName 给人看
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

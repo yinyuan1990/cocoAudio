@@ -1,11 +1,17 @@
 package com.coco.audio
 
 import android.Manifest
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +20,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -33,6 +41,7 @@ import androidx.core.content.ContextCompat
 import com.coco.audio.net.WsClient
 import com.coco.audio.service.CallService
 import com.coco.audio.update.AppUpdater
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 // 方案A（iOS 风）配色
@@ -48,12 +57,49 @@ class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         WsClient.connect()
     }
+    /** 当前是否处于画中画小窗（通话中按 Home 后） */
+    private var inPip by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { App() } }
+        setContent { MaterialTheme { App(inPip) } }
         ensurePermissions()
+    }
+
+    /**
+     * 通话页缩小：通话中用户按 Home / 切到别的 App 时，把通话页缩成系统画中画小窗浮在其他 App 上面
+     * （可拖动、点一下弹出"挂断"按钮、点两下回全屏）。用的是系统 PiP，不需要"悬浮窗"权限，Android 8.0 起支持。
+     * 8.0 以下的手机没有这功能，按 Home 就是普通退到后台，通话靠前台服务继续。
+     */
+    private fun pipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val inCall = WsClient.isInCall()
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(3, 4))
+        // 小窗里 App 自己的按钮点不到（系统不把触摸给画中画窗口），挂断要做成系统的"远程按钮"：点它 → 直接叫 CallService 停
+        if (inCall) {
+            val stop = Intent(this, CallService::class.java).setAction(CallService.ACTION_STOP)
+            val pi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.setActions(listOf(RemoteAction(Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "挂断", "挂断通话", pi)))
+        } else b.setActions(emptyList())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(inCall)   // Android 12+ 手势回桌面也能直接缩
+        return b.build()
+    }
+
+    fun refreshPipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) pipParams()?.let { setPictureInPictureParams(it) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && WsClient.isInCall() && !isInPictureInPictureMode) {
+            pipParams()?.let { enterPictureInPictureMode(it) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
     }
 
     private fun ensurePermissions() {
@@ -73,7 +119,7 @@ private fun stopCall(ctx: Context) {
 }
 
 @Composable
-private fun App() {
+private fun App(inPip: Boolean = false) {
     val ctx = LocalContext.current
     val call by WsClient.call.collectAsState()
     val presence by WsClient.deviceOnline.collectAsState()
@@ -98,6 +144,17 @@ private fun App() {
     // 板子（不是手机）的网络状态：只认当前输入的这台设备、且在线时才显示
     val sig = signal?.takeIf { it.deviceId == deviceId && online }
 
+    // 通话状态一变就刷新画中画参数（Android 12+ 的"自动进入"只在通话中开）
+    LaunchedEffect(inCall) { (ctx as? MainActivity)?.refreshPipParams() }
+
+    // 画中画小窗：只画一个精简的通话卡片（设备号 + 状态）。挂断是系统按钮（点小窗弹出），点两下 / 点"全屏"回大窗。
+    // 通话在小窗状态下结束了 → 1.5 秒后自动把小窗收掉（系统不允许 App 从 PiP 直接回大窗，只能关掉）
+    if (inPip) {
+        LaunchedEffect(inCall) { if (!inCall) { delay(1500); (ctx as? MainActivity)?.finish() } }
+        PipCallScreen(deviceId, call is WsClient.Call.InCall, inCall)
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (inCall) {
             InCallScreen(deviceId, call is WsClient.Call.InCall, netText(sig), onEnd = { stopCall(ctx) })
@@ -120,21 +177,33 @@ private fun App() {
     // App 新版本提示（服务器连接时下发）。通话中不打断，挂断后再弹；强制更新的框关不掉、只能更新
     update?.let { if (!inCall) UpdateDialog(it) }
 
-    // WiFi 扫描结果
+    // WiFi 扫描结果：这是**板子**扫到的、板子周围的 2.4G WiFi（板子收不到 5G），不是手机的 WiFi 列表。
+    // 同名只留一条（老固件会把同一路由器的多个 AP 重复列出来）、可滚动（原来一多就被裁掉看不见后面的）
     if (wifiList.isNotEmpty() && pwdSsid == null) {
+        val uniq = remember(wifiList) { wifiList.filter { it.optString("ssid").isNotEmpty() }.distinctBy { it.optString("ssid") } }
         AlertDialog(
             onDismissRequest = { WsClient.clearWifiList() },
-            title = { Text("选择要配网的 WiFi") },
+            title = { Text("设备周围的 WiFi") },
             text = {
                 Column {
-                    wifiList.forEach { item ->
-                        val ssid = item.optString("ssid")
-                        Row(
-                            Modifier.fillMaxWidth().clickable { pwdSsid = ssid }.padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(ssid, color = Ink)
-                            Text("${item.optInt("rssi")} dBm", color = Sub, fontSize = 12.sp)
+                    Text("下面是设备（板子）扫到的 2.4G WiFi，按信号从强到弱，共 ${uniq.size} 个。设备收不到 5G，只在 5G 频段的路由器不会出现。",
+                        fontSize = 12.sp, color = Sub)
+                    Spacer(Modifier.height(6.dp))
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        uniq.forEach { item ->
+                            val ssid = item.optString("ssid")
+                            Row(
+                                Modifier.fillMaxWidth().clickable { pwdSsid = ssid }.padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(ssid, color = Ink)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    SignalBars(level = signalLevel(item.optInt("rssi")), color = Sub)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${item.optInt("rssi")} dBm", color = Sub, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -226,7 +295,8 @@ private fun DialerScreen(
             Spacer(Modifier.weight(1f))
             PresencePill(online, signal)
             Spacer(Modifier.weight(1f))
-            CircleIcon("📶") { onWifi() }
+            // 右上角是"给设备配 WiFi"的按钮，不是状态。以前用 📶 图标，和药丸里的 "Wi-Fi" 状态字看着重复，改成文字
+            CircleLabel("配网") { onWifi() }
         }
         Spacer(Modifier.height(6.dp))
         Text("心声", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Blue)
@@ -286,6 +356,33 @@ private fun DialKey(digit: String, letters: String, onClick: () -> Unit) {
 private fun CircleIcon(glyph: String, onClick: () -> Unit) {
     Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White).clickable { onClick() }, contentAlignment = Alignment.Center) {
         Text(glyph, fontSize = 18.sp)
+    }
+}
+
+/** 顶栏的文字圆钮（"配网"），和 CircleIcon 同尺寸 */
+@Composable
+private fun CircleLabel(label: String, onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Blue)
+    }
+}
+
+/**
+ * 画中画小窗里的通话卡片：设备号 + 状态。小窗收不到触摸，所以这里没有按钮——
+ * 挂断用系统给的远程按钮（点一下小窗弹出 ✕"挂断"），回全屏点两下小窗或点系统的"全屏"。
+ */
+@Composable
+private fun PipCallScreen(deviceId: String, connected: Boolean, inCall: Boolean) {
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF1C1C1E)).padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Text("📞", fontSize = 22.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(deviceId.ifEmpty { "心声" }, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Text(when { !inCall -> "已结束"; connected -> "通话中" ; else -> "正在呼叫…" }, fontSize = 12.sp, color = Color(0x99EBEBF5))
+        if (inCall) { Spacer(Modifier.height(6.dp)); Text("点一下挂断 · 点两下回全屏", fontSize = 10.sp, color = Color(0x66EBEBF5), textAlign = TextAlign.Center) }
     }
 }
 
