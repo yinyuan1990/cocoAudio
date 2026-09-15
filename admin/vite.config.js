@@ -13,6 +13,7 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': { target: TARGET, changeOrigin: true },
+      '/app': { target: TARGET, changeOrigin: true },   // App 更新的公开接口 / APK 下载（后台"预览接口返回"用）
       '/admin': { target: TARGET.replace('http', 'ws'), ws: true, changeOrigin: true }
     }
   }

@@ -19,10 +19,13 @@ let mode = process.env.MODE || 'echo';
 const PORT = Number(process.env.PORT) || 8080;
 const LOG_DIR = process.env.LOG_DIR || path.join(__dirname, 'logs');
 const PUBLIC_DIR = process.env.PUBLIC_DIR || path.join(__dirname, 'public');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');   // 持久数据：App 更新配置 + 上传的 APK（容器里挂 /app/data）
+const APK_DIR = path.join(DATA_DIR, 'apk');
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'xinsheng2026';
 const START = Date.now();
 try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch {}
+try { fs.mkdirSync(APK_DIR, { recursive: true }); } catch {}
 
 const tokens = new Set();
 function makeToken() { const t = Math.random().toString(36).slice(2) + Date.now().toString(36); tokens.add(t); return t; }
@@ -166,6 +169,30 @@ function recFinish(deviceId) {
   } catch (e) { glog(`录音落盘失败: ${e.message}`); }
 }
 
+// ---------------- App 版本 / 强制更新 ----------------
+// 后台在「App 更新」页填：最新版本号 versionCode、版本名、最低允许版本号 minVersionCode、下载地址、说明，存 DATA_DIR/app-update.json。
+// App 连接时（connect_app 带 version_code）服务器比对：version_code < versionCode → 发 app_update（update:true）；
+// version_code < minVersionCode → force:true（App 弹不可关闭的更新框，不更新不能用）。改配置后已连着的 App 也立刻推一条。
+// 公开接口 GET /app/update?platform=android&version_code=N 返回同样内容，方便浏览器/curl 验证；APK 从 GET /app/dl/<文件名> 下载。
+const UPDATE_FILE = path.join(DATA_DIR, 'app-update.json');
+const PLATFORMS = ['android', 'ios'];
+let appUpdate = { android: null, ios: null };
+try { appUpdate = Object.assign(appUpdate, JSON.parse(fs.readFileSync(UPDATE_FILE, 'utf8'))); } catch {}
+function saveAppUpdate() { try { fs.writeFileSync(UPDATE_FILE, JSON.stringify(appUpdate, null, 2)); } catch (e) { glog(`保存 App 更新配置失败: ${e.message}`); } }
+function updateFor(platform, versionCode) {
+  const c = appUpdate[platform];
+  if (!c || !c.versionCode) return null;
+  const mine = Number(versionCode) || 0;
+  return {
+    type: 'app_update', platform,
+    version_code: c.versionCode, version_name: c.versionName || String(c.versionCode), min_version_code: c.minVersionCode || 0,
+    url: c.url, notes: c.notes || '', size: c.size || null,
+    update: mine < c.versionCode, force: mine < (c.minVersionCode || 0),
+  };
+}
+const dlBase = (req) => process.env.PUBLIC_BASE || `http://${req.headers.host || '8.162.5.160:40000'}`;
+const apkInfo = (req, name) => { const st = fs.statSync(path.join(APK_DIR, name)); return { name, size: st.size, mtime: st.mtimeMs, url: `${dlBase(req)}/app/dl/${encodeURIComponent(name)}` }; };
+
 // ---------------- HTTP 管理 API ----------------
 function readBody(req) {
   return new Promise(resolve => { let b = ''; req.on('data', c => b += c); req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch { resolve({}); } }); });
@@ -189,6 +216,22 @@ const server = http.createServer(async (req, res) => {
   if (p.startsWith('/api/')) {
     const token = req.headers['x-token'];
     if (!token || !tokens.has(token)) return json({ ok: false, error: 'unauthorized' }, 401);
+  }
+
+  // ---- App 端公开接口（不需要 token）：版本检查 + APK 下载 ----
+  if (p === '/app/update' && req.method === 'GET') {
+    const platform = (u.searchParams.get('platform') || 'android').toLowerCase();
+    const r = updateFor(platform, u.searchParams.get('version_code'));
+    return json(r ? { ok: true, ...r } : { ok: true, platform, update: false, force: false, note: '后台尚未发布该平台的版本' });
+  }
+  if (p.startsWith('/app/dl/') && req.method === 'GET') {
+    let name = ''; try { name = path.basename(decodeURIComponent(p.slice('/app/dl/'.length))); } catch { name = ''; }
+    const file = path.join(APK_DIR, name);
+    if (!name.endsWith('.apk') || !fs.existsSync(file)) return json({ ok: false, error: 'not found' }, 404);
+    const st = fs.statSync(file);
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': st.size, 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"` });
+    fs.createReadStream(file).pipe(res);
+    return;
   }
 
   // 静态托管管理后台（非 /api 的 GET）
@@ -273,6 +316,66 @@ const server = http.createServer(async (req, res) => {
     if (dev) { dev.close(4000, 'kicked'); return json({ ok: true }); }
     return json({ ok: false, error: 'device offline' }, 404);
   }
+
+  // ---- App 更新（后台）----
+  if (p === '/api/app/update' && req.method === 'GET') {
+    // 顺带告诉后台现在连着的 App 各是什么版本，方便判断"发布后还有谁没更新"
+    const online = [...apps].map(a => ({ platform: a.platform || 'unknown', version: a.session?.appVersion || null, version_code: a.versionCode ?? null }));
+    return json({ ok: true, config: appUpdate, online });
+  }
+  if (p === '/api/app/update' && req.method === 'POST') {
+    const b = await readBody(req);
+    const platform = String(b.platform || 'android').toLowerCase();
+    if (!PLATFORMS.includes(platform)) return json({ ok: false, error: 'platform 只能是 android / ios' }, 400);
+    if (b.clear) { appUpdate[platform] = null; saveAppUpdate(); glog(`App 更新配置 [${platform}] 已清除（不再提示更新）`); return json({ ok: true, config: null }); }
+    const versionCode = Math.floor(Number(b.versionCode) || 0);
+    if (versionCode <= 0) return json({ ok: false, error: '最新版本号 versionCode 必填，且为正整数（与 build.gradle 的 versionCode 一致）' }, 400);
+    const url = String(b.url || '').trim();
+    if (!/^https?:\/\//.test(url)) return json({ ok: false, error: '下载地址必须是 http(s) 链接（可先上传 APK 自动填入）' }, 400);
+    const minVersionCode = Math.min(Math.max(Math.floor(Number(b.minVersionCode) || 0), 0), versionCode);
+    appUpdate[platform] = {
+      versionCode, versionName: String(b.versionName || versionCode).trim(), minVersionCode, url,
+      notes: String(b.notes || '').slice(0, 2000), size: Number(b.size) || null, updatedAt: Date.now(),
+    };
+    saveAppUpdate();
+    const how = minVersionCode >= versionCode ? '强制：所有旧版本必须更新' : minVersionCode > 0 ? `低于 ${minVersionCode} 的强制更新，其余可选` : '不强制（可选更新）';
+    glog(`App 更新配置 [${platform}] 最新 ${versionCode}（${appUpdate[platform].versionName}），${how}`);
+    // 已连着的 App 立刻收到（老版本 App 没有 version_code / 不认识 app_update，会忽略）
+    let pushed = 0;
+    apps.forEach(a => { if ((a.platform || '') === platform && a.versionCode != null) { const r = updateFor(platform, a.versionCode); if (r && r.update) { send(a, r); pushed++; } } });
+    if (pushed) glog(`已向 ${pushed} 个在线 ${platform} App 推送更新提示`);
+    return json({ ok: true, config: appUpdate[platform], pushed });
+  }
+  if (p === '/api/app/apk' && req.method === 'POST') {
+    // 原始二进制上传：POST /api/app/apk?name=xxx.apk，body 就是文件本身
+    const name = path.basename(u.searchParams.get('name') || 'xinsheng.apk').replace(/[^\w.\-\u4e00-\u9fa5]/g, '_');
+    if (!name.toLowerCase().endsWith('.apk')) return json({ ok: false, error: '只接受 .apk 文件' }, 400);
+    const MAX = 300 * 1024 * 1024;
+    if (Number(req.headers['content-length']) > MAX) return json({ ok: false, error: '文件超过 300MB' }, 413);
+    const file = path.join(APK_DIR, name), tmp = file + '.part';
+    const out = fs.createWriteStream(tmp);
+    let size = 0, failed = false;
+    const fail = (code, msg) => { if (failed) return; failed = true; out.destroy(); try { fs.unlinkSync(tmp); } catch {} json({ ok: false, error: msg }, code); };
+    req.on('data', c => { size += c.length; if (size > MAX) { fail(413, '文件超过 300MB'); req.destroy(); } });
+    req.on('error', e => fail(500, e.message));
+    out.on('error', e => fail(500, e.message));
+    out.on('finish', () => {
+      if (failed) return;
+      try { fs.renameSync(tmp, file); } catch (e) { return fail(500, e.message); }
+      glog(`上传 APK ${name}（${(size / 1048576).toFixed(1)} MB）`);
+      json({ ok: true, ...apkInfo(req, name) });
+    });
+    req.pipe(out);
+    return;
+  }
+  if (p === '/api/app/apk/list' && req.method === 'GET') {
+    try { return json(fs.readdirSync(APK_DIR).filter(f => f.toLowerCase().endsWith('.apk')).map(f => apkInfo(req, f)).sort((a, b) => b.mtime - a.mtime)); } catch { return json([]); }
+  }
+  if (p === '/api/app/apk/delete' && req.method === 'POST') {
+    const b = await readBody(req); const name = path.basename(String(b.name || '')); const file = path.join(APK_DIR, name);
+    if (!name.toLowerCase().endsWith('.apk') || !fs.existsSync(file)) return json({ ok: false, error: 'not found' }, 404);
+    fs.unlinkSync(file); glog(`删除 APK ${name}`); return json({ ok: true });
+  }
   json({ ok: false, error: 'not found' }, 404);
 });
 
@@ -308,9 +411,15 @@ wss.on('connection', (ws, req) => {
         ws.role = 'app'; ws.session.role = 'app';
         ws.platform = plat; ws.session.platform = plat;
         ws.session.appVersion = m.version || null; ws.session.os = m.os || null;
+        ws.versionCode = m.version_code != null ? Number(m.version_code) : null;   // Android 1.2+ 带 versionCode，用于判断是否要更新
         apps.add(ws);
         glog(`App 已连接 [${plat}${m.version ? ' ' + m.version : ''}${m.os ? ' / ' + m.os : ''}]`);
-        pushEvent('app', { count: apps.size, platform: plat }); break;
+        pushEvent('app', { count: apps.size, platform: plat });
+        if (ws.versionCode != null) {
+          const r = updateFor(plat, ws.versionCode);
+          if (r && r.update) { send(ws, r); ev(ws, 'out', 'app_update', `${r.version_name}${r.force ? ' force' : ''}`); glog(`App[${plat} ${m.version || ws.versionCode}] 需更新到 ${r.version_name}${r.force ? '（强制）' : ''}`); }
+        }
+        break;
       }
       case 'ping':
         send(ws, { type: 'pong' });

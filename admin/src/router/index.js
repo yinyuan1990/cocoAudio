@@ -12,7 +12,8 @@ const routes = [
       { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '仪表盘', icon: 'Odometer' } },
       { path: 'devices', name: 'Devices', component: () => import('@/views/Devices.vue'), meta: { title: '在线设备', icon: 'Cpu' } },
       { path: 'sessions', name: 'Sessions', component: () => import('@/views/Sessions.vue'), meta: { title: '会话记录', icon: 'Notebook' } },
-      { path: 'logs', name: 'Logs', component: () => import('@/views/Logs.vue'), meta: { title: '实时日志', icon: 'List' } }
+      { path: 'logs', name: 'Logs', component: () => import('@/views/Logs.vue'), meta: { title: '实时日志', icon: 'List' } },
+      { path: 'app-update', name: 'AppUpdate', component: () => import('@/views/AppUpdate.vue'), meta: { title: 'App 更新', icon: 'Upload' } }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' }

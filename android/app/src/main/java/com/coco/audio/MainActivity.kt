@@ -28,9 +28,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.coco.audio.net.WsClient
 import com.coco.audio.service.CallService
+import com.coco.audio.update.AppUpdater
 import org.json.JSONObject
 
 // 方案A（iOS 风）配色
@@ -77,6 +79,7 @@ private fun App() {
     val presence by WsClient.deviceOnline.collectAsState()
     val signal by WsClient.deviceSignal.collectAsState()
     val wifiList by WsClient.wifiList.collectAsState()
+    val update by WsClient.appUpdate.collectAsState()
     var deviceId by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var pwdSsid by remember { mutableStateOf<String?>(null) }
@@ -113,6 +116,9 @@ private fun App() {
     }
 
     if (showSettings) SettingsSheet(deviceId, sig, onDismiss = { showSettings = false })
+
+    // App 新版本提示（服务器连接时下发）。通话中不打断，挂断后再弹；强制更新的框关不掉、只能更新
+    update?.let { if (!inCall) UpdateDialog(it) }
 
     // WiFi 扫描结果
     if (wifiList.isNotEmpty() && pwdSsid == null) {
@@ -154,6 +160,57 @@ private fun App() {
             dismissButton = { TextButton(onClick = { pwdSsid = null }) { Text("取消") } }
         )
     }
+}
+
+/**
+ * 新版本对话框。
+ * - 强制（force）：不能点外面/返回键关闭，没有"稍后"，只有"立即更新"和"浏览器下载"两条路；不装完新版就一直挡着。
+ * - 非强制：多一个"稍后"，本次运行不再提示。
+ * 点"立即更新"→ App 内下载（显示进度）→ 自动拉起系统安装器；若系统先要求"允许安装未知应用"，打开后回来再点"安装"。
+ */
+@Composable
+private fun UpdateDialog(u: WsClient.AppUpdate) {
+    val ctx = LocalContext.current
+    val st by AppUpdater.state.collectAsState()
+    val s = st
+    val busy = s is AppUpdater.State.Downloading
+    // 这一版之前已经下载完整的话直接给"安装"
+    val cached = remember(u.versionCode) { AppUpdater.existing(ctx, u.versionCode, u.size) }
+    val ready: java.io.File? = (s as? AppUpdater.State.Ready)?.file ?: cached
+    AlertDialog(
+        onDismissRequest = { if (!u.force && !busy) WsClient.dismissUpdate() },
+        properties = DialogProperties(dismissOnBackPress = !u.force && !busy, dismissOnClickOutside = false),
+        title = { Text(if (u.force) "需要更新才能继续使用" else "发现新版本") },
+        text = {
+            Column {
+                Text("最新版本 ${u.versionName}，当前 ${BuildConfig.VERSION_NAME}" + (u.size?.let { "，约 ${"%.1f".format(it / 1048576.0)} MB" } ?: ""),
+                    fontSize = 13.sp, color = Sub)
+                if (u.notes.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(u.notes, fontSize = 14.sp, color = Ink) }
+                if (u.force) { Spacer(Modifier.height(8.dp)); Text("此版本为强制更新，安装完成前无法使用旧版。", fontSize = 13.sp, color = Red) }
+                when (s) {
+                    is AppUpdater.State.Downloading -> {
+                        Spacer(Modifier.height(12.dp))
+                        if (s.progress >= 0) LinearProgressIndicator(progress = { s.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = Blue)
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Blue)
+                        Spacer(Modifier.height(4.dp))
+                        Text(if (s.progress >= 0) "正在下载 ${s.progress}%" else "正在下载 ${"%.1f".format(s.doneBytes / 1048576.0)} MB…", fontSize = 12.sp, color = Sub)
+                    }
+                    is AppUpdater.State.Failed -> { Spacer(Modifier.height(8.dp)); Text("下载失败：${s.message}", fontSize = 13.sp, color = Red) }
+                    is AppUpdater.State.Ready -> { Spacer(Modifier.height(8.dp)); Text("下载完成。若没有弹出安装界面，请点“安装”；系统若要求允许安装，打开后再回来点一次。", fontSize = 12.sp, color = Sub) }
+                    else -> if (ready != null) { Spacer(Modifier.height(8.dp)); Text("安装包已下载好，点“安装”即可。", fontSize = 12.sp, color = Sub) }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Blue), onClick = {
+                if (ready != null) AppUpdater.install(ctx, ready) else AppUpdater.download(ctx, u.url, u.versionCode, u.size)
+            }) { Text(when { busy -> "下载中…"; ready != null -> "安装"; s is AppUpdater.State.Failed -> "重试"; else -> "立即更新" }) }
+        },
+        dismissButton = {
+            if (u.force) TextButton(enabled = !busy, onClick = { AppUpdater.openInBrowser(ctx, u.url) }) { Text("浏览器下载", color = Sub) }
+            else TextButton(enabled = !busy, onClick = { WsClient.dismissUpdate() }) { Text("稍后", color = Sub) }
+        }
+    )
 }
 
 @Composable
@@ -378,7 +435,7 @@ private fun SettingsSheet(deviceId: String, signal: WsClient.DeviceSignal?, onDi
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg) {
         Column(Modifier.padding(24.dp).padding(bottom = 24.dp)) {
             Text("设备设置", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text("设备 ID：$deviceId", fontSize = 12.sp, color = Sub)
+            Text("设备 ID：$deviceId　　App 版本：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", fontSize = 12.sp, color = Sub)
             // 板子当前网络：类型 · 名称 · 格数（离线 / 老固件没有类型信息时不显示）
             val net = netText(signal)
             if (signal != null && net != null) {

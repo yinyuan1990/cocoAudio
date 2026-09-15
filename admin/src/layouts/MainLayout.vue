@@ -76,7 +76,8 @@ const menuItems = [
   { path: '/dashboard', title: '仪表盘', icon: 'Odometer' },
   { path: '/devices', title: '在线设备', icon: 'Cpu' },
   { path: '/sessions', title: '会话记录', icon: 'Notebook' },
-  { path: '/logs', title: '实时日志', icon: 'List' }
+  { path: '/logs', title: '实时日志', icon: 'List' },
+  { path: '/app-update', title: 'App 更新', icon: 'Upload' }
 ]
 
 function handleCommand(cmd) {

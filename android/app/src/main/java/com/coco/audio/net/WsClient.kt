@@ -47,6 +47,15 @@ object WsClient {
     )
     private val _deviceSignal = MutableStateFlow<DeviceSignal?>(null)
     val deviceSignal: StateFlow<DeviceSignal?> = _deviceSignal
+    /**
+     * 服务器下发的 App 新版本（连接时服务器按我们上报的 version_code 比对，只在需要更新时才发 app_update；后台改配置也会立刻推）。
+     * force = 本机版本低于后台设的"最低允许版本号"：弹不可关闭的更新框，不更新不能用。
+     */
+    data class AppUpdate(val versionCode: Int, val versionName: String, val url: String, val notes: String, val force: Boolean, val size: Long?)
+    private val _appUpdate = MutableStateFlow<AppUpdate?>(null)
+    val appUpdate: StateFlow<AppUpdate?> = _appUpdate
+    /** 非强制更新点了"稍后"：本次运行不再提示（下次启动重连时服务器会再发） */
+    fun dismissUpdate() { _appUpdate.value = null }
 
     var onAudioReceived: ((ByteArray) -> Unit)? = null
 
@@ -100,9 +109,10 @@ object WsClient {
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             _conn.value = Conn.Connected
-            // 带上平台与版本，服务器日志里可区分 Android / iOS
+            // 带上平台与版本，服务器日志里可区分 Android / iOS；version_code 给服务器判断要不要提示更新
             webSocket.send(JSONObject().put("type", "connect_app").put("platform", "android")
-                .put("version", com.coco.audio.BuildConfig.VERSION_NAME).put("os", "Android ${android.os.Build.VERSION.RELEASE}").toString())
+                .put("version", com.coco.audio.BuildConfig.VERSION_NAME).put("version_code", com.coco.audio.BuildConfig.VERSION_CODE)
+                .put("os", "Android ${android.os.Build.VERSION.RELEASE}").toString())
             Log.i(TAG, "WebSocket 已连接 $SERVER_URL")
         }
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -123,6 +133,21 @@ object WsClient {
                     battMv = optInt(json, "batt_mv"),
                     charging = json.optBoolean("charging", false)
                 )
+                "app_update" -> {
+                    // 只认比自己新的版本（服务器已判过，这里再兜底一次，防止后台填错把同版本也弹出来）
+                    val code = json.optInt("version_code")
+                    if (code > com.coco.audio.BuildConfig.VERSION_CODE && json.optBoolean("update", true)) {
+                        _appUpdate.value = AppUpdate(
+                            versionCode = code,
+                            versionName = optStr(json, "version_name") ?: code.toString(),
+                            url = json.optString("url"),
+                            notes = optStr(json, "notes") ?: "",
+                            force = json.optBoolean("force", false),
+                            size = if (!json.has("size") || json.isNull("size")) null else json.optLong("size")
+                        )
+                        Log.i(TAG, "服务器提示更新到 $code force=${json.optBoolean("force")}")
+                    }
+                }
                 "call_connected" -> _call.value = Call.InCall
                 "call_ended" -> _call.value = Call.Ended("已结束")
                 "call_result" -> if (!json.optBoolean("success", true)) { _call.value = Call.Ended(json.optString("error", "呼叫失败")) }

@@ -12,8 +12,9 @@ android {
         applicationId = "com.coco.audio"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        // 每发一版 versionCode 必须 +1（后台「App 更新」页填的就是这个整数）；versionName 给人看
+        versionCode = 3
+        versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

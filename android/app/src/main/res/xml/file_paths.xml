@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 可对外共享的目录：AppUpdater 把新版 APK 下载到 <外部私有目录>/update/（没有外部存储时退到内部 files/update/） -->
+<paths>
+    <external-files-path name="update" path="update/" />
+    <files-path name="update_internal" path="update/" />
+</paths>
