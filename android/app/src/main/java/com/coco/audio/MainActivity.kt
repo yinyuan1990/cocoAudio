@@ -135,6 +135,9 @@ private fun App(inPip: Boolean = false) {
     var deviceId by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var pwdSsid by remember { mutableStateOf<String?>(null) }
+    var wifiDialog by remember { mutableStateOf(false) }   // 配网弹窗开着（点"配网"立刻开，先显示"加载中"，列表到了再换成列表）
+    var wifiRetry by remember { mutableStateOf(0) }        // 点"重试"的次数，用来重启超时计时
+    fun startWifiScan() { WsClient.clearWifiList(); WsClient.requestWifiScan(deviceId); wifiRetry++ }
 
     fun needId(): Boolean {
         if (deviceId.length >= 6) return true
@@ -177,7 +180,7 @@ private fun App(inPip: Boolean = false) {
                 onDelete = { if (deviceId.isNotEmpty()) deviceId = deviceId.dropLast(1) },
                 onCall = { if (needId() && !WsClient.isInCall()) startCall(ctx, deviceId) },
                 onSettings = { if (needId()) showSettings = true },
-                onWifi = { if (needId()) { WsClient.requestWifiScan(deviceId); Toast.makeText(ctx, "正在请求设备扫描 WiFi…", Toast.LENGTH_SHORT).show() } }
+                onWifi = { if (needId()) { wifiDialog = true; startWifiScan() } }
             )
         }
     }
@@ -189,9 +192,35 @@ private fun App(inPip: Boolean = false) {
 
     // WiFi 扫描结果：这是**板子**扫到的、板子周围的 2.4G WiFi（板子收不到 5G），不是手机的 WiFi 列表。
     // 同名只留一条（老固件会把同一路由器的多个 AP 重复列出来）、可滚动（原来一多就被裁掉看不见后面的）
-    // 设备不在线 / 服务器回了 error：提示一下（列表为空时弹窗不出来）
-    LaunchedEffect(wifiMeta) { wifiMeta?.error?.let { if (wifiList.isEmpty()) { Toast.makeText(ctx, "扫描失败：$it", Toast.LENGTH_LONG).show(); WsClient.clearWifiList() } } }
-    if (wifiList.isNotEmpty() && pwdSsid == null) {
+    // 配网弹窗：点"配网"立刻弹出，先转圈"加载中"；板子列表到了换成列表；15 秒没到 / 服务器回 error → 提示 + 重试
+    if (wifiDialog && pwdSsid == null && wifiList.isEmpty()) {
+        var timedOut by remember(wifiRetry) { mutableStateOf(false) }
+        LaunchedEffect(wifiRetry) { timedOut = false; delay(15000); if (WsClient.wifiList.value.isEmpty()) timedOut = true }
+        val err = wifiMeta?.error
+        val closeDialog = { wifiDialog = false; WsClient.clearWifiList() }
+        AlertDialog(
+            onDismissRequest = closeDialog,
+            title = { Text("设备周围的 WiFi") },
+            text = {
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    when {
+                        err != null -> Text("扫描失败：$err", fontSize = 14.sp, color = Red)
+                        timedOut -> Text("15 秒没收到设备的扫描结果。设备可能刚重启、或网络不稳，点“重试”再来一次。", fontSize = 13.sp, color = Sub)
+                        else -> {
+                            CircularProgressIndicator(color = Blue, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
+                            Spacer(Modifier.height(14.dp))
+                            Text("正在让设备扫描周围的 WiFi…", fontSize = 14.sp, color = Ink)
+                            Spacer(Modifier.height(4.dp))
+                            Text("一般 3~5 秒。设备只能收到 2.4G。", fontSize = 12.sp, color = Sub)
+                        }
+                    }
+                }
+            },
+            confirmButton = { if (err != null || timedOut) TextButton(onClick = { startWifiScan() }) { Text("重试") } },
+            dismissButton = { TextButton(onClick = closeDialog) { Text("取消") } }
+        )
+    }
+    if (wifiDialog && wifiList.isNotEmpty() && pwdSsid == null) {
         val meta = wifiMeta
         val uniq = remember(wifiList) { wifiList.filter { it.optString("ssid").isNotEmpty() }.distinctBy { it.optString("ssid") } }
         val scanned = remember(uniq) { uniq.map { it.optString("ssid") }.toSet() }
@@ -199,7 +228,7 @@ private fun App(inPip: Boolean = false) {
         val known = remember(meta) { (listOfNotNull(meta?.preset) + (meta?.saved?.map { it.ssid } ?: emptyList())).distinct() }
         val missing = known.filter { it !in scanned }
         AlertDialog(
-            onDismissRequest = { WsClient.clearWifiList() },
+            onDismissRequest = { wifiDialog = false; WsClient.clearWifiList() },
             title = { Text("设备周围的 WiFi") },
             text = {
                 Column {
@@ -247,7 +276,8 @@ private fun App(inPip: Boolean = false) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { WsClient.clearWifiList() }) { Text("取消") } }
+            confirmButton = { TextButton(onClick = { startWifiScan() }) { Text("重新扫描") } },
+            dismissButton = { TextButton(onClick = { wifiDialog = false; WsClient.clearWifiList() }) { Text("取消") } }
         )
     }
 
@@ -267,8 +297,8 @@ private fun App(inPip: Boolean = false) {
             confirmButton = {
                 TextButton(onClick = {
                     WsClient.sendWifiConfig(deviceId, ssid, pwd)
-                    Toast.makeText(ctx, "配网指令已发送", Toast.LENGTH_LONG).show()
-                    pwdSsid = null; WsClient.clearWifiList()
+                    Toast.makeText(ctx, "配网指令已发送，设备会保存并重启联网", Toast.LENGTH_LONG).show()
+                    pwdSsid = null; wifiDialog = false; WsClient.clearWifiList()
                 }) { Text("发送并测试") }
             },
             dismissButton = { TextButton(onClick = { pwdSsid = null }) { Text("取消") } }
