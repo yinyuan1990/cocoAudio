@@ -130,6 +130,7 @@ private fun App(inPip: Boolean = false) {
     val presence by WsClient.deviceOnline.collectAsState()
     val signal by WsClient.deviceSignal.collectAsState()
     val wifiList by WsClient.wifiList.collectAsState()
+    val wifiMeta by WsClient.wifiMeta.collectAsState()
     val update by WsClient.appUpdate.collectAsState()
     var deviceId by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
@@ -188,25 +189,45 @@ private fun App(inPip: Boolean = false) {
 
     // WiFi 扫描结果：这是**板子**扫到的、板子周围的 2.4G WiFi（板子收不到 5G），不是手机的 WiFi 列表。
     // 同名只留一条（老固件会把同一路由器的多个 AP 重复列出来）、可滚动（原来一多就被裁掉看不见后面的）
+    // 设备不在线 / 服务器回了 error：提示一下（列表为空时弹窗不出来）
+    LaunchedEffect(wifiMeta) { wifiMeta?.error?.let { if (wifiList.isEmpty()) { Toast.makeText(ctx, "扫描失败：$it", Toast.LENGTH_LONG).show(); WsClient.clearWifiList() } } }
     if (wifiList.isNotEmpty() && pwdSsid == null) {
+        val meta = wifiMeta
         val uniq = remember(wifiList) { wifiList.filter { it.optString("ssid").isNotEmpty() }.distinctBy { it.optString("ssid") } }
+        val scanned = remember(uniq) { uniq.map { it.optString("ssid") }.toSet() }
+        // 预存 / 记住的里面这次没扫到的（不在附近或只开了 5G），单独列一行
+        val known = remember(meta) { (listOfNotNull(meta?.preset) + (meta?.saved ?: emptyList())).distinct() }
+        val missing = known.filter { it !in scanned }
         AlertDialog(
             onDismissRequest = { WsClient.clearWifiList() },
             title = { Text("设备周围的 WiFi") },
             text = {
                 Column {
+                    // 现在连着谁
+                    val cur = meta?.current
+                    Text(if (!cur.isNullOrEmpty()) "设备当前连接：$cur" else "设备当前没有连 WiFi（走 4G 或未联网）",
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (!cur.isNullOrEmpty()) Green else Sub)
+                    Spacer(Modifier.height(4.dp))
                     Text("下面是设备（板子）扫到的 2.4G WiFi，按信号从强到弱，共 ${uniq.size} 个。设备收不到 5G，只在 5G 频段的路由器不会出现。",
                         fontSize = 12.sp, color = Sub)
                     Spacer(Modifier.height(6.dp))
-                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
                         uniq.forEach { item ->
                             val ssid = item.optString("ssid")
+                            val isCur = ssid == cur
+                            val isPreset = meta?.preset != null && ssid == meta.preset
+                            val isSaved = meta?.saved?.contains(ssid) == true
                             Row(
-                                Modifier.fillMaxWidth().clickable { pwdSsid = ssid }.padding(vertical = 12.dp),
+                                Modifier.fillMaxWidth().clickable { pwdSsid = ssid }.padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(ssid, color = Ink)
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Text(ssid, color = if (isCur) Green else Ink, fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal)
+                                    if (isCur) Tag("当前", Green)
+                                    if (isPreset) Tag("预存", Blue)
+                                    else if (isSaved) Tag("已保存", Sub)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     SignalBars(level = signalLevel(item.optInt("rssi")), color = Sub)
                                     Spacer(Modifier.width(6.dp))
@@ -214,6 +235,15 @@ private fun App(inPip: Boolean = false) {
                                 }
                             }
                         }
+                    }
+                    if (missing.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("预存/已保存但这次没扫到：${missing.joinToString("、")}（不在附近，或路由器只开了 5G）", fontSize = 11.sp, color = Sub)
+                    }
+                    if (meta != null && (meta.preset != null || meta.saved.isNotEmpty())) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("说明：设备开机先连“预存”，再按最近用过的顺序连“已保存”的；点某个 WiFi 输入密码即可加入已保存。",
+                            fontSize = 11.sp, color = Sub)
                     }
                 }
             },
@@ -366,6 +396,14 @@ private fun CircleIcon(glyph: String, onClick: () -> Unit) {
     Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White).clickable { onClick() }, contentAlignment = Alignment.Center) {
         Text(glyph, fontSize = 18.sp)
     }
+}
+
+/** WiFi 列表行尾的小标签："当前" / "预存" / "已保存" */
+@Composable
+private fun Tag(text: String, color: Color) {
+    Spacer(Modifier.width(6.dp))
+    Text(text, fontSize = 10.sp, color = color,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.dp))
 }
 
 /** 顶栏的文字圆钮（"配网"），和 CircleIcon 同尺寸 */

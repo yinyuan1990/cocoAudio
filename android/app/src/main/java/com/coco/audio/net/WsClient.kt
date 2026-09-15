@@ -35,6 +35,10 @@ object WsClient {
     val deviceOnline: StateFlow<Pair<String, Boolean>?> = _deviceOnline
     private val _wifiList = MutableStateFlow<List<JSONObject>>(emptyList())
     val wifiList: StateFlow<List<JSONObject>> = _wifiList
+    /** 板子扫描结果附带的信息（v28.8 固件起）：现在连着的 WiFi 名、固件预存名、记住的几组名；老固件没有这些字段就都为空 */
+    data class WifiMeta(val current: String?, val preset: String?, val saved: List<String>, val error: String?)
+    private val _wifiMeta = MutableStateFlow<WifiMeta?>(null)
+    val wifiMeta: StateFlow<WifiMeta?> = _wifiMeta
     /**
      * 设备（板子，不是手机）当前的网络状态，由设备心跳经服务器 device_signal 转发：
      * rssi = 信号 dBm；net = "wifi"/"4g"；netName = WiFi 名 / 运营商（v25 固件起）；
@@ -100,7 +104,7 @@ object WsClient {
     fun sendSpeakerVolume(id: String, v: Int) { sendJson { put("type", "set_speaker_volume"); put("device_id", id); put("volume", v) } }
     fun sendFactoryReset(id: String) { sendJson { put("type", "factory_reset"); put("device_id", id) } }
     fun sendSwitchNetwork(id: String, mode: String) { sendJson { put("type", "switch_network"); put("device_id", id); put("mode", mode) } }
-    fun clearWifiList() { _wifiList.value = emptyList() }
+    fun clearWifiList() { _wifiList.value = emptyList(); _wifiMeta.value = null }
 
     fun sendAudio(data: ByteArray) { ws?.takeIf { isOnline() }?.send(data.toByteString(0, data.size)) }
 
@@ -155,6 +159,10 @@ object WsClient {
                     val arr = json.optJSONArray("data")
                     val list = ArrayList<JSONObject>()
                     if (arr != null) for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+                    val sv = json.optJSONArray("saved")
+                    val saved = ArrayList<String>()
+                    if (sv != null) for (i in 0 until sv.length()) sv.optString(i).takeIf { it.isNotEmpty() }?.let { saved.add(it) }
+                    _wifiMeta.value = WifiMeta(optStr(json, "current"), optStr(json, "preset"), saved, optStr(json, "error"))
                     _wifiList.value = list
                 }
             }

@@ -523,9 +523,18 @@ wss.on('connection', (ws, req) => {
           const devId = ws.peer.deviceId || ws.deviceId; if (devId && recorders.get(devId)?.started) recFinish(devId);
           send(ws.peer, { type: 'call_ended' }); ev(ws.peer, 'out', 'call_ended', ''); ws.peer.peer = null; ws.peer = null; }
         pushEvent('call', { state: 'ended' }); break;
-      case 'wifi_scan':
-        send(ws, { type: 'wifi_list', device_id: m.device_id, data: [ { ssid: 'Home-WiFi-5G', rssi: -42 }, { ssid: 'Office_2.4G', rssi: -58 }, { ssid: 'TP-LINK_8823', rssi: -71 } ] });
-        if (mode === 'relay') { const d = devices.get(m.device_id); if (d) { send(d, m); ev(d, 'out', 'wifi_scan', ''); } } break;
+      case 'wifi_scan': {
+        // App 让设备扫周围 WiFi：转给设备，设备回 wifi_list（下面转回 App）。设备不在线才回空列表 + error。
+        // 2026-09-15 之前这里一直回一份写死的 3 条假列表（早期无设备时的模拟数据），且设备的真列表没转给 App —— App 永远只见那 3 个假名字
+        const d = mode === 'relay' ? devices.get(m.device_id) : null;
+        if (d) { send(d, m); ev(d, 'out', 'wifi_scan', ''); }
+        else send(ws, { type: 'wifi_list', device_id: m.device_id, data: [], error: mode === 'relay' ? '设备不在线' : '服务器非 relay 模式' });
+        break;
+      }
+      case 'wifi_list':
+        // 设备扫描结果（含 current / preset / saved 字段，v28.8 固件起）→ 转给所有 App（App 自己按 device_id 过滤）
+        if (ws.role === 'device') { glog(`设备 ${ws.deviceId} 回 WiFi 列表 ${Array.isArray(m.data) ? m.data.length : 0} 个`); apps.forEach(a => send(a, m)); }
+        break;
       case 'wifi_config':
         send(ws, { type: 'wifi_test_result', success: true });
         if (mode === 'relay') { const d = devices.get(m.device_id); if (d) { send(d, m); ev(d, 'out', 'wifi_config', ''); } } break;
