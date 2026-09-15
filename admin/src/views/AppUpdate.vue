@@ -15,9 +15,9 @@
     </el-alert>
     <el-alert v-else type="info" :closable="false" show-icon class="mb">
       <template #title>iOS 怎么用</template>
-      ① Xcode 里把 <b>Build 号（CURRENT_PROJECT_VERSION）加 1</b>（整数），Version 顺手改；② 上传到 TestFlight / App Store（或企业签分发）；③
-      「最新版本号」填这个 Build 号，「下载地址」填 App Store 链接 / TestFlight 邀请链接 / 企业签 <code>itms-services://</code> 链接；④ 勾强制或填最低允许版本号；⑤ 发布。
-      iPhone 上会弹窗，点「去更新」跳到这个链接；iOS 不能像安卓那样 App 内装包。
+      ① Xcode 里把 <b>Build 号（CURRENT_PROJECT_VERSION）加 1</b>（整数），Version 顺手改；② 上架 App Store；③
+      「最新版本号」填这个 Build 号，「App Store 链接」填 <code>https://apps.apple.com/…</code>；④ 勾强制或填最低允许版本号；⑤ 发布。
+      iPhone 上弹系统提示框，点「去 App Store」跳过去更新。
     </el-alert>
 
     <el-row :gutter="16">
@@ -44,8 +44,8 @@
               <el-input-number v-model="form.minVersionCode" :min="0" :max="form.versionCode || 1" :step="1" step-strictly controls-position="right" style="width: 160px" />
               <span class="hint">低于这个版本号的 App 强制更新，其余只是可选提示；填 0 = 都不强制</span>
             </el-form-item>
-            <el-form-item :label="isAndroid ? '下载地址' : '更新链接'" required>
-              <el-input v-model="form.url" :placeholder="isAndroid ? '上传 APK 后自动填入，也可以手填别处托管的 http 链接' : 'https://apps.apple.com/… 或 TestFlight 链接 或 itms-services://…'" />
+            <el-form-item :label="isAndroid ? '下载地址' : 'App Store 链接'" required>
+              <el-input v-model="form.url" :placeholder="isAndroid ? '上传 APK 后自动填入，也可以手填别处托管的 http 链接' : 'https://apps.apple.com/cn/app/…'" />
             </el-form-item>
             <el-form-item label="更新说明">
               <el-input v-model="form.notes" type="textarea" :rows="3" placeholder="显示在手机的更新弹窗里，如：新增电池电量显示；修复连点呼叫问题" />
@@ -170,8 +170,7 @@ async function load() {
 
 async function publish() {
   if (!form.versionCode || form.versionCode < 1) return ElMessage.warning('请填最新版本号（正整数）')
-  const okUrl = isAndroid.value ? /^https?:\/\//.test(form.url || '') : /^(https?|itms-services):\/\//.test(form.url || '')
-  if (!okUrl) return ElMessage.warning(isAndroid.value ? '请先上传 APK 或填一个 http 下载地址' : '请填 App Store / TestFlight / itms-services 链接')
+  if (!/^https?:\/\//.test(form.url || '')) return ElMessage.warning(isAndroid.value ? '请先上传 APK 或填一个 http 下载地址' : '请填 App Store 链接（https://apps.apple.com/…）')
   saving.value = true
   try {
     const r = await saveAppUpdate({ platform: platform.value, versionCode: form.versionCode, versionName: form.versionName, minVersionCode: effectiveMin.value, url: form.url, notes: form.notes, size: isAndroid.value ? form.size : null })

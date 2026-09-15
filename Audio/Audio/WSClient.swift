@@ -33,7 +33,7 @@ final class WSClient: NSObject, ObservableObject {
     @Published var wifiList: [[String: Any]] = []
 
     /// 服务器下发的 App 新版本（连接时服务器按我们上报的 version_code = Build 号比对，只在需要更新时才发 app_update；后台改配置也会立刻推）。
-    /// force = 本机 Build 号低于后台设的"最低允许版本号"：弹不可关闭的更新框，不更新不能用。iOS 不能 App 内装包，url 是 App Store / TestFlight / 企业签链接。
+    /// force = 本机 Build 号低于后台设的"最低允许版本号"：弹窗没有"稍后"，从 App Store 回来还会再弹。url = 后台填的 App Store 链接。
     struct AppUpdate: Equatable {
         let versionCode: Int; let versionName: String; let url: String; let notes: String; let force: Bool
     }

@@ -15,6 +15,9 @@ struct ContentView: View {
     @State private var deviceId = ""
     @State private var showSettings = false
     @State private var showWifi = false
+    @State private var showUpdate = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     private var inCall: Bool { ws.callState == .calling || ws.callState == .inCall }
     private var online: Bool { if let p = ws.deviceOnline { return p.id == deviceId && p.online }; return false }
@@ -35,69 +38,30 @@ struct ContentView: View {
                            onSettings: { if deviceId.count >= 6 { showSettings = true } },
                            onWifi: { if deviceId.count >= 6 { ws.requestWifiScan(deviceId); showWifi = true } })
             }
-            // App 新版本提示（服务器连接时下发）。通话中不打断，挂断后再弹；强制更新的框盖住整个界面、关不掉，只能去更新
-            if let u = ws.appUpdate, !inCall {
-                UpdateOverlay(update: u, onLater: { ws.dismissUpdate() })
-                    .transition(.opacity).zIndex(10)
-            }
         }
         .onChange(of: deviceId) { _ in if deviceId.count >= 6 { ws.ensureConnected(); ws.checkDeviceStatus(deviceId) } }
         .onChange(of: ws.callState) { state in
             if state == .inCall { controller.startAudio() }
             else if case .ended = state { controller.stopAudio() }
             else if state == .idle { controller.stopAudio() }
+            // 通话中不打断，挂断后再弹更新提示
+            if state != .calling && state != .inCall && ws.appUpdate != nil { showUpdate = true }
+        }
+        // App 新版本提示（服务器连接时下发）：系统弹窗 → 「去 App Store」。强制时没有"稍后"，从 App Store 回来还会再弹
+        .onChange(of: ws.appUpdate) { u in showUpdate = u != nil && !inCall }
+        .onChange(of: scenePhase) { p in if p == .active, let u = ws.appUpdate, u.force, !inCall { showUpdate = true } }
+        .alert(ws.appUpdate?.force == true ? "需要更新才能继续使用" : "发现新版本", isPresented: $showUpdate, presenting: ws.appUpdate) { u in
+            Button("去 App Store") {
+                if let url = URL(string: u.url) { openURL(url) }
+                // 强制：半秒后再弹回来（没跳走或跳回来都挡着）
+                if u.force { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if ws.appUpdate != nil { showUpdate = true } } }
+            }
+            if !u.force { Button("稍后", role: .cancel) { ws.dismissUpdate() } }
+        } message: { u in
+            Text("最新版本 \(u.versionName)，当前 \(WSClient.versionName)。" + (u.notes.isEmpty ? "" : "\n\(u.notes)") + (u.force ? "\n此版本为强制更新，请前往 App Store 更新后使用。" : ""))
         }
         .sheet(isPresented: $showSettings) { SettingsView(deviceId: deviceId, signal: signal) }
         .sheet(isPresented: $showWifi) { WifiView(deviceId: deviceId) }
-    }
-}
-
-/// 新版本弹层。强制：半透明遮罩盖住全屏、点遮罩无效、没有"稍后"，只有"去更新"（打开后台填的 App Store / TestFlight / 企业签链接）。
-/// 非强制：多一个"稍后"，本次运行不再提示。
-private struct UpdateOverlay: View {
-    let update: WSClient.AppUpdate
-    let onLater: () -> Void
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea()
-                .onTapGesture { if !update.force { onLater() } }
-            VStack(spacing: 14) {
-                Image(systemName: update.force ? "exclamationmark.arrow.triangle.2.circlepath" : "arrow.down.circle.fill")
-                    .font(.system(size: 40)).foregroundColor(update.force ? red : blue)
-                Text(update.force ? "需要更新才能继续使用" : "发现新版本")
-                    .font(.system(size: 19, weight: .bold)).foregroundColor(ink)
-                Text("最新版本 \(update.versionName)，当前 \(WSClient.versionName)（\(WSClient.buildNumber)）")
-                    .font(.system(size: 13)).foregroundColor(sub)
-                if !update.notes.isEmpty {
-                    Text(update.notes).font(.system(size: 14)).foregroundColor(ink)
-                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if update.force {
-                    Text("此版本为强制更新，更新完成前无法使用旧版。").font(.system(size: 13)).foregroundColor(red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Button {
-                    if let u = URL(string: update.url) { openURL(u) }
-                } label: {
-                    Text("去更新").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                        .frame(maxWidth: .infinity).frame(height: 46)
-                        .background(blue).clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-                .disabled(URL(string: update.url) == nil)
-                .padding(.top, 4)
-                if update.url.isEmpty {
-                    Text("后台还没填更新链接，请联系管理员").font(.system(size: 12)).foregroundColor(red)
-                }
-                if !update.force {
-                    Button("稍后") { onLater() }.font(.system(size: 15)).foregroundColor(sub)
-                }
-            }
-            .padding(24)
-            .background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, 32)
-        }
     }
 }
 

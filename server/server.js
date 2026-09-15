@@ -331,9 +331,8 @@ const server = http.createServer(async (req, res) => {
     const versionCode = Math.floor(Number(b.versionCode) || 0);
     if (versionCode <= 0) return json({ ok: false, error: '最新版本号 versionCode 必填，且为正整数（与 build.gradle 的 versionCode 一致）' }, 400);
     const url = String(b.url || '').trim();
-    // Android：APK 的 http(s) 下载地址；iOS：App Store / TestFlight 的 https 链接，或企业签的 itms-services:// 链接
-    const urlOk = platform === 'ios' ? /^(https?|itms-services):\/\//.test(url) : /^https?:\/\//.test(url);
-    if (!urlOk) return json({ ok: false, error: platform === 'ios' ? '更新链接必须是 https:// 或 itms-services:// 开头' : '下载地址必须是 http(s) 链接（可先上传 APK 自动填入）' }, 400);
+    // Android：APK 的 http(s) 下载地址；iOS：App Store 链接
+    if (!/^https?:\/\//.test(url)) return json({ ok: false, error: platform === 'ios' ? '请填 App Store 链接（https://apps.apple.com/…）' : '下载地址必须是 http(s) 链接（可先上传 APK 自动填入）' }, 400);
     const minVersionCode = Math.min(Math.max(Math.floor(Number(b.minVersionCode) || 0), 0), versionCode);
     appUpdate[platform] = {
       versionCode, versionName: String(b.versionName || versionCode).trim(), minVersionCode, url,
