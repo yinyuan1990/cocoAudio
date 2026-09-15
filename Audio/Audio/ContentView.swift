@@ -175,6 +175,10 @@ private struct DialerView: View {
                 signalBars(level: s.bars, color: c).padding(.leading, 2)
                 // 药丸里只放网络类型（Wi-Fi / 4G），名称放在标题下面那一行；老固件没类型就显示 dBm
                 Text(s.typeLabel ?? "\(s.rssi)dBm").font(.system(size: 11)).foregroundColor(c.opacity(0.8))
+                // 电池（v27 固件 + 板子焊了检测电阻才有）：图标 + 百分比，充电中闪电，低电量红字
+                if let bt = s.batteryText {
+                    Text(bt).font(.system(size: 11)).foregroundColor(s.batteryLow ? red : c.opacity(0.8)).padding(.leading, 2)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -293,6 +297,15 @@ private struct SettingsView: View {
                             Text("\(t)（\(s.bars) 格，\(s.rssi) dBm）").foregroundColor(.secondary).font(.footnote)
                         } else {
                             Text("设备不在线").foregroundColor(.secondary)
+                        }
+                    }
+                    // 电池（板子没接电池 / 没焊检测电阻时固件不报，这里就不显示）
+                    if let s = signal, let b = s.battery {
+                        HStack {
+                            Text("电池"); Spacer()
+                            let volt = s.battMv.map { String(format: "%.2f V · ", Double($0) / 1000) } ?? ""
+                            Text("\(volt)\(b)%\(s.charging ? "（充电中）" : "")")
+                                .foregroundColor(s.batteryLow ? red : .secondary).font(.footnote)
                         }
                     }
                 }

@@ -15,8 +15,13 @@ final class WSClient: NSObject, ObservableObject {
     /// 设备（板子，不是手机）的网络状态，由设备心跳经服务器 device_signal 转发：
     /// rssi 信号 dBm；net "wifi"/"4g"；netName WiFi 名 / 运营商（v25 固件起）；
     /// level 板子按自己网络门槛算好的 1~4 格（0 = 无信号）；netMode "auto"(4G 优先)/"wifi"(App 手动指定只用 WiFi)
+    /// battery 电量 0~100（v27 固件 + 板子焊了检测电阻才有，否则 nil 不显示）；battMv 电池电压 mV；charging 板子判断在充电
     struct DeviceSignal: Equatable {
         let id: String; let rssi: Int; let net: String?; let netName: String?; let level: Int?; let netMode: String?
+        var battery: Int? = nil; var battMv: Int? = nil; var charging: Bool = false
+        /// "🔋85%" / 充电中 "⚡85%"；没电量信息 nil
+        var batteryText: String? { guard let b = battery else { return nil }; return (charging ? "⚡" : "🔋") + "\(b)%" }
+        var batteryLow: Bool { if let b = battery { return b <= 15 && !charging }; return false }
         /// "Wi-Fi" / "4G"；老固件没有类型信息时 nil
         var typeLabel: String? { net == "wifi" ? "Wi-Fi" : net == "4g" ? "4G" : nil }
         /// "Wi-Fi · 家里路由器" / "4G · 中国移动"
@@ -78,7 +83,9 @@ final class WSClient: NSObject, ObservableObject {
                 let name = (obj["net_name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 self.deviceSignal = DeviceSignal(id: obj["device_id"] as? String ?? "", rssi: obj["rssi"] as? Int ?? 0,
                                                  net: obj["net"] as? String, netName: name,
-                                                 level: obj["level"] as? Int, netMode: obj["net_mode"] as? String)
+                                                 level: obj["level"] as? Int, netMode: obj["net_mode"] as? String,
+                                                 battery: obj["battery"] as? Int, battMv: obj["batt_mv"] as? Int,
+                                                 charging: obj["charging"] as? Bool ?? false)
             case "call_connected": self.callState = .inCall
             case "call_ended": self.callState = .ended("已结束")
             case "call_result":

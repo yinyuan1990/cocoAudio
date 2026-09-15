@@ -115,7 +115,7 @@ function stats() {
   return {
     mode, port: PORT, uptimeSec: Math.floor((Date.now() - START) / 1000),
     deviceCount: devices.size, appCount: apps.size, activeCalls: calls,
-    devices: [...devices.values()].map(d => ({ device_id: d.deviceId, since: d.connectedAt, inCall: !!d.peer || !!d.busy, fw: d.fw || null, net: d.net || null, state: d.state || null, heap: d.heap ?? null, ble: d.ble || null })),
+    devices: [...devices.values()].map(d => ({ device_id: d.deviceId, since: d.connectedAt, inCall: !!d.peer || !!d.busy, fw: d.fw || null, net: d.net || null, state: d.state || null, heap: d.heap ?? null, ble: d.ble || null, net_name: d.netName || null, battery: d.battery ?? null, batt_mv: d.battMv ?? null, charging: d.charging ?? null })),
   };
 }
 
@@ -323,8 +323,11 @@ wss.on('connection', (ws, req) => {
           if (m.net_name != null) ws.netName = m.net_name;   // v25：WiFi 名 / 运营商
           if (m.level != null) ws.level = m.level;           // v25：信号格数 0~4（板子按 WiFi/4G 各自门槛算好）
           if (m.net_mode) ws.netMode = m.net_mode;           // v25：auto（4G 优先）/ wifi（App 手动指定）
+          // v27：电池。固件没接电池时不带这三个字段 → 这里清掉，App 不显示电池图标
+          ws.battery = m.battery ?? null; ws.battMv = m.batt_mv ?? null; ws.charging = m.charging ?? null;
           apps.forEach(a => send(a, { type: 'device_signal', device_id: ws.deviceId, rssi: m.rssi, net: ws.net || null, state: ws.state || null,
-            net_name: ws.netName || null, level: ws.level ?? null, net_mode: ws.netMode || null }));
+            net_name: ws.netName || null, level: ws.level ?? null, net_mode: ws.netMode || null,
+            battery: ws.battery, batt_mv: ws.battMv, charging: ws.charging }));
         }
         break;
       case 'device_state': {

@@ -248,9 +248,18 @@ private fun PresencePill(online: Boolean, signal: WsClient.DeviceSignal? = null)
             Spacer(Modifier.width(4.dp))
             // 药丸里只放网络类型（Wi-Fi / 4G），名称放在标题下面那一行
             Text(netTypeLabel(signal.net) ?: "${signal.rssi}dBm", fontSize = 11.sp, color = c.copy(alpha = 0.8f))
+            // 电池（v27 固件 + 板子焊了检测电阻才有）：图标 + 百分比，充电中加闪电
+            val b = signal.battery
+            if (b != null) {
+                Spacer(Modifier.width(10.dp))
+                Text(batteryText(b, signal.charging), fontSize = 11.sp, color = if (b <= 15 && !signal.charging) Red else c.copy(alpha = 0.8f))
+            }
         }
     }
 }
+
+/** 电池文案："🔋85%"，充电中 "⚡85%"，低于 15% 用红色（调用方决定颜色） */
+private fun batteryText(percent: Int, charging: Boolean): String = (if (charging) "⚡" else "🔋") + "$percent%"
 
 /** "wifi" -> "Wi-Fi"，"4g" -> "4G"，其他 -> null */
 private fun netTypeLabel(net: String?): String? = when (net) { "wifi" -> "Wi-Fi"; "4g" -> "4G"; else -> null }
@@ -376,6 +385,14 @@ private fun SettingsSheet(deviceId: String, signal: WsClient.DeviceSignal?, onDi
                 Text("当前网络：$net（信号 ${signalBars(signal)} 格，${signal.rssi} dBm）", fontSize = 12.sp, color = Sub)
             } else {
                 Text("当前网络：设备不在线", fontSize = 12.sp, color = Sub)
+            }
+            // 电池（板子没接电池 / 没焊检测电阻时固件不报，这里就不显示）
+            if (signal != null && signal.battery != null) {
+                val batt: Int = signal.battery
+                val mv = signal.battMv
+                val volt = if (mv != null) String.format("%.2f V · ", mv / 1000f) else ""
+                Text("电池：$volt$batt%${if (signal.charging) "（充电中）" else ""}", fontSize = 12.sp,
+                    color = if (batt <= 15 && !signal.charging) Red else Sub)
             }
             Spacer(Modifier.height(18.dp))
 

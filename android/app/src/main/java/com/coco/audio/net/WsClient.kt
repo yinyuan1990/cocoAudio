@@ -39,8 +39,12 @@ object WsClient {
      * 设备（板子，不是手机）当前的网络状态，由设备心跳经服务器 device_signal 转发：
      * rssi = 信号 dBm；net = "wifi"/"4g"；netName = WiFi 名 / 运营商（v25 固件起）；
      * level = 板子按自己网络门槛算好的 1~4 格（0 = 无信号）；netMode = "auto"(4G 优先)/"wifi"(App 手动指定只用 WiFi)
+     * battery = 电量 0~100（v27 固件 + 板子焊了检测电阻才有，否则 null 不显示）；battMv = 电池电压 mV；charging = 板子判断在充电
      */
-    data class DeviceSignal(val deviceId: String, val rssi: Int, val net: String?, val netName: String?, val level: Int?, val netMode: String?)
+    data class DeviceSignal(
+        val deviceId: String, val rssi: Int, val net: String?, val netName: String?, val level: Int?, val netMode: String?,
+        val battery: Int? = null, val battMv: Int? = null, val charging: Boolean = false
+    )
     private val _deviceSignal = MutableStateFlow<DeviceSignal?>(null)
     val deviceSignal: StateFlow<DeviceSignal?> = _deviceSignal
 
@@ -113,8 +117,11 @@ object WsClient {
                     rssi = json.optInt("rssi"),
                     net = optStr(json, "net"),
                     netName = optStr(json, "net_name"),
-                    level = if (json.has("level") && !json.isNull("level")) json.optInt("level") else null,
-                    netMode = optStr(json, "net_mode")
+                    level = optInt(json, "level"),
+                    netMode = optStr(json, "net_mode"),
+                    battery = optInt(json, "battery"),
+                    battMv = optInt(json, "batt_mv"),
+                    charging = json.optBoolean("charging", false)
                 )
                 "call_connected" -> _call.value = Call.InCall
                 "call_ended" -> _call.value = Call.Ended("已结束")
@@ -135,6 +142,8 @@ object WsClient {
     /** JSON 里的字符串字段：缺失 / null / 空串都当 null（org.json 的 optString 会把 null 变成 "null" 字符串） */
     private fun optStr(json: JSONObject, key: String): String? =
         if (!json.has(key) || json.isNull(key)) null else json.optString(key).takeIf { it.isNotEmpty() }
+    private fun optInt(json: JSONObject, key: String): Int? =
+        if (!json.has(key) || json.isNull(key)) null else json.optInt(key)
 
     private fun handleClose() {
         ws = null
