@@ -196,7 +196,7 @@ private fun App(inPip: Boolean = false) {
         val uniq = remember(wifiList) { wifiList.filter { it.optString("ssid").isNotEmpty() }.distinctBy { it.optString("ssid") } }
         val scanned = remember(uniq) { uniq.map { it.optString("ssid") }.toSet() }
         // 预存 / 记住的里面这次没扫到的（不在附近或只开了 5G），单独列一行
-        val known = remember(meta) { (listOfNotNull(meta?.preset) + (meta?.saved ?: emptyList())).distinct() }
+        val known = remember(meta) { (listOfNotNull(meta?.preset) + (meta?.saved?.map { it.ssid } ?: emptyList())).distinct() }
         val missing = known.filter { it !in scanned }
         AlertDialog(
             onDismissRequest = { WsClient.clearWifiList() },
@@ -216,17 +216,17 @@ private fun App(inPip: Boolean = false) {
                             val ssid = item.optString("ssid")
                             val isCur = ssid == cur
                             val isPreset = meta?.preset != null && ssid == meta.preset
-                            val isSaved = meta?.saved?.contains(ssid) == true
+                            val isSaved = meta?.saved?.any { it.ssid == ssid } == true
                             Row(
                                 Modifier.fillMaxWidth().clickable { pwdSsid = ssid }.padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    // ★ = 板子里有这个 WiFi 的密码（预存蓝星、配过的灰星），点它密码会自动填上
+                                    if (isPreset || isSaved) { Text("★", fontSize = 14.sp, color = if (isPreset) Blue else Sub); Spacer(Modifier.width(6.dp)) }
                                     Text(ssid, color = if (isCur) Green else Ink, fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal)
                                     if (isCur) Tag("当前", Green)
-                                    if (isPreset) Tag("预存", Blue)
-                                    else if (isSaved) Tag("已保存", Sub)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     SignalBars(level = signalLevel(item.optInt("rssi")), color = Sub)
@@ -238,11 +238,11 @@ private fun App(inPip: Boolean = false) {
                     }
                     if (missing.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
-                        Text("预存/已保存但这次没扫到：${missing.joinToString("、")}（不在附近，或路由器只开了 5G）", fontSize = 11.sp, color = Sub)
+                        Text("★ 但这次没扫到：${missing.joinToString("、")}（不在附近，或路由器只开了 5G）", fontSize = 11.sp, color = Sub)
                     }
                     if (meta != null && (meta.preset != null || meta.saved.isNotEmpty())) {
                         Spacer(Modifier.height(4.dp))
-                        Text("说明：设备开机先连“预存”，再按最近用过的顺序连“已保存”的；点某个 WiFi 输入密码即可加入已保存。",
+                        Text("★ = 设备里已存密码（蓝星是出厂预存，灰星是配过的），点它密码自动填好；设备开机先连蓝星，再按最近用过的顺序连灰星。",
                             fontSize = 11.sp, color = Sub)
                     }
                 }
@@ -251,13 +251,19 @@ private fun App(inPip: Boolean = false) {
         )
     }
 
-    // WiFi 密码输入
+    // WiFi 密码输入。板子里存过这个 WiFi（★）的话密码自动填上，改不改都行
     pwdSsid?.let { ssid ->
-        var pwd by remember { mutableStateOf("") }
+        val known = wifiMeta?.passOf(ssid)
+        var pwd by remember(ssid) { mutableStateOf(known ?: "") }
         AlertDialog(
             onDismissRequest = { pwdSsid = null },
             title = { Text("连接至 $ssid") },
-            text = { OutlinedTextField(value = pwd, onValueChange = { pwd = it }, label = { Text("WiFi 密码") }, singleLine = true) },
+            text = {
+                Column {
+                    OutlinedTextField(value = pwd, onValueChange = { pwd = it }, label = { Text("WiFi 密码") }, singleLine = true)
+                    if (known != null) { Spacer(Modifier.height(6.dp)); Text("已自动填入设备里保存的密码，直接发送即可；密码改过就在上面改。", fontSize = 11.sp, color = Sub) }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     WsClient.sendWifiConfig(deviceId, ssid, pwd)

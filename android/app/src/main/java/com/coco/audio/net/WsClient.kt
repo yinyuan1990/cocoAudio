@@ -35,8 +35,16 @@ object WsClient {
     val deviceOnline: StateFlow<Pair<String, Boolean>?> = _deviceOnline
     private val _wifiList = MutableStateFlow<List<JSONObject>>(emptyList())
     val wifiList: StateFlow<List<JSONObject>> = _wifiList
-    /** 板子扫描结果附带的信息（v28.8 固件起）：现在连着的 WiFi 名、固件预存名、记住的几组名；老固件没有这些字段就都为空 */
-    data class WifiMeta(val current: String?, val preset: String?, val saved: List<String>, val error: String?)
+    /**
+     * 板子扫描结果附带的信息（v28.8 固件起；v28.9 起带密码）：现在连着的 WiFi 名、固件预存名+密码、记住的几组名+密码；
+     * 老固件没有这些字段就都为空。密码用来在配网时自动填上。
+     */
+    data class Known(val ssid: String, val pass: String?)
+    data class WifiMeta(val current: String?, val preset: String?, val presetPass: String?, val saved: List<Known>, val error: String?) {
+        /** 板子里存过这个 WiFi 的密码就给出来（预存优先） */
+        fun passOf(ssid: String): String? = if (ssid == preset) presetPass else saved.firstOrNull { it.ssid == ssid }?.pass
+        fun isKnown(ssid: String) = ssid == preset || saved.any { it.ssid == ssid }
+    }
     private val _wifiMeta = MutableStateFlow<WifiMeta?>(null)
     val wifiMeta: StateFlow<WifiMeta?> = _wifiMeta
     /**
@@ -160,9 +168,13 @@ object WsClient {
                     val list = ArrayList<JSONObject>()
                     if (arr != null) for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
                     val sv = json.optJSONArray("saved")
-                    val saved = ArrayList<String>()
-                    if (sv != null) for (i in 0 until sv.length()) sv.optString(i).takeIf { it.isNotEmpty() }?.let { saved.add(it) }
-                    _wifiMeta.value = WifiMeta(optStr(json, "current"), optStr(json, "preset"), saved, optStr(json, "error"))
+                    val saved = ArrayList<Known>()
+                    if (sv != null) for (i in 0 until sv.length()) {
+                        val o = sv.optJSONObject(i)
+                        if (o != null) optStr(o, "ssid")?.let { saved.add(Known(it, optStr(o, "pass"))) }   // v28.9：{ssid, pass}
+                        else sv.optString(i).takeIf { it.isNotEmpty() }?.let { saved.add(Known(it, null)) }  // v28.8：纯字符串
+                    }
+                    _wifiMeta.value = WifiMeta(optStr(json, "current"), optStr(json, "preset"), optStr(json, "preset_pass"), saved, optStr(json, "error"))
                     _wifiList.value = list
                 }
             }
