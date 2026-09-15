@@ -2,17 +2,28 @@
   <div>
     <div class="page-title">App 更新</div>
 
-    <el-alert type="info" :closable="false" show-icon class="mb">
-      <template #title>怎么用</template>
+    <el-radio-group v-model="platform" class="mb" size="large">
+      <el-radio-button value="android">Android</el-radio-button>
+      <el-radio-button value="ios">iOS</el-radio-button>
+    </el-radio-group>
+
+    <el-alert v-if="isAndroid" type="info" :closable="false" show-icon class="mb">
+      <template #title>Android 怎么用</template>
       ① 先在 Android Studio 里把 <code>build.gradle.kts</code> 的 <b>versionCode 加 1</b>（整数）并打出 APK；②
-      在下面上传 APK（下载地址会自动填好）；③ 填「最新版本号」= 刚打包的 versionCode、版本名、更新说明；④
-      勾「强制所有旧版本更新」或填「最低允许版本号」；⑤ 点发布。手机 App 每次连上服务器时会收到提示，低于最低允许版本的会被锁住、必须更新才能用。
+      在右边上传 APK（下载地址会自动填好）；③ 填「最新版本号」= 刚打包的 versionCode、版本名、更新说明；④
+      勾「强制所有旧版本更新」或填「最低允许版本号」；⑤ 点发布。手机 App 每次连上服务器时会收到提示，低于最低允许版本的会被锁住，App 内直接下载安装。
+    </el-alert>
+    <el-alert v-else type="info" :closable="false" show-icon class="mb">
+      <template #title>iOS 怎么用</template>
+      ① Xcode 里把 <b>Build 号（CURRENT_PROJECT_VERSION）加 1</b>（整数），Version 顺手改；② 上传到 TestFlight / App Store（或企业签分发）；③
+      「最新版本号」填这个 Build 号，「下载地址」填 App Store 链接 / TestFlight 邀请链接 / 企业签 <code>itms-services://</code> 链接；④ 勾强制或填最低允许版本号；⑤ 发布。
+      iPhone 上会弹窗，点「去更新」跳到这个链接；iOS 不能像安卓那样 App 内装包。
     </el-alert>
 
     <el-row :gutter="16">
-      <el-col :xs="24" :lg="14">
+      <el-col :xs="24" :lg="isAndroid ? 14 : 24">
         <el-card shadow="never">
-          <template #header><div class="card-head"><span>Android 版本发布</span>
+          <template #header><div class="card-head"><span>{{ platLabel }} 版本发布</span>
             <el-tag v-if="current" type="success" effect="light">已发布：{{ current.versionName }}（{{ current.versionCode }}）{{ forceLabel(current) }}</el-tag>
             <el-tag v-else type="info" effect="light">尚未发布</el-tag>
           </div></template>
@@ -20,10 +31,11 @@
           <el-form :model="form" label-width="130px" label-position="left">
             <el-form-item label="最新版本号" required>
               <el-input-number v-model="form.versionCode" :min="1" :step="1" step-strictly controls-position="right" style="width: 160px" />
-              <span class="hint">= build.gradle.kts 里的 versionCode（整数，每发一版 +1）。手机 App 比这个小就提示更新</span>
+              <span class="hint" v-if="isAndroid">= build.gradle.kts 里的 versionCode（整数，每发一版 +1）。手机 App 比这个小就提示更新</span>
+              <span class="hint" v-else>= Xcode 的 Build 号 CURRENT_PROJECT_VERSION（整数，每发一版 +1）。iPhone App 比这个小就提示更新</span>
             </el-form-item>
             <el-form-item label="版本名">
-              <el-input v-model="form.versionName" placeholder="给人看的，如 1.2" style="width: 160px" />
+              <el-input v-model="form.versionName" :placeholder="isAndroid ? '给人看的，如 1.2' : '给人看的，如 1.1（Xcode 的 Version）'" style="width: 160px" />
             </el-form-item>
             <el-form-item label="强制更新">
               <el-checkbox v-model="forceAll">强制所有旧版本更新（低于最新版本号的一律锁住）</el-checkbox>
@@ -32,8 +44,8 @@
               <el-input-number v-model="form.minVersionCode" :min="0" :max="form.versionCode || 1" :step="1" step-strictly controls-position="right" style="width: 160px" />
               <span class="hint">低于这个版本号的 App 强制更新，其余只是可选提示；填 0 = 都不强制</span>
             </el-form-item>
-            <el-form-item label="下载地址" required>
-              <el-input v-model="form.url" placeholder="上传 APK 后自动填入，也可以手填别处托管的 http 链接" />
+            <el-form-item :label="isAndroid ? '下载地址' : '更新链接'" required>
+              <el-input v-model="form.url" :placeholder="isAndroid ? '上传 APK 后自动填入，也可以手填别处托管的 http 链接' : 'https://apps.apple.com/… 或 TestFlight 链接 或 itms-services://…'" />
             </el-form-item>
             <el-form-item label="更新说明">
               <el-input v-model="form.notes" type="textarea" :rows="3" placeholder="显示在手机的更新弹窗里，如：新增电池电量显示；修复连点呼叫问题" />
@@ -56,13 +68,13 @@
           <el-table :data="online" size="small" empty-text="现在没有 App 连着">
             <el-table-column prop="platform" label="平台" width="100" />
             <el-table-column prop="version" label="版本名" width="120"><template #default="{ row }">{{ row.version || '-' }}</template></el-table-column>
-            <el-table-column label="versionCode" width="120"><template #default="{ row }">{{ row.version_code ?? '-（旧版，不支持更新提示）' }}</template></el-table-column>
+            <el-table-column label="版本号" width="120"><template #default="{ row }">{{ row.version_code ?? '-' }}</template></el-table-column>
             <el-table-column label="状态">
               <template #default="{ row }">
-                <el-tag v-if="row.platform !== 'android' || !current" type="info" size="small">-</el-tag>
+                <el-tag v-if="!cfg[row.platform]" type="info" size="small">该平台未发布</el-tag>
                 <el-tag v-else-if="row.version_code == null" type="warning" size="small">旧版 App，收不到提示，需手动装一次</el-tag>
-                <el-tag v-else-if="row.version_code < current.minVersionCode" type="danger" size="small">被强制更新</el-tag>
-                <el-tag v-else-if="row.version_code < current.versionCode" type="warning" size="small">可选更新</el-tag>
+                <el-tag v-else-if="row.version_code < cfg[row.platform].minVersionCode" type="danger" size="small">被强制更新</el-tag>
+                <el-tag v-else-if="row.version_code < cfg[row.platform].versionCode" type="warning" size="small">可选更新</el-tag>
                 <el-tag v-else type="success" size="small">已是最新</el-tag>
               </template>
             </el-table-column>
@@ -70,7 +82,7 @@
         </el-card>
       </el-col>
 
-      <el-col :xs="24" :lg="10">
+      <el-col v-if="isAndroid" :xs="24" :lg="10">
         <el-card shadow="never">
           <template #header><span>APK 文件</span></template>
           <el-upload drag :auto-upload="false" :show-file-list="false" accept=".apk" :on-change="onPick" :disabled="uploading">
@@ -103,12 +115,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getAppUpdate, saveAppUpdate, clearAppUpdate, listApk, deleteApk, uploadApk } from '@/api/admin'
 
-const PLATFORM = 'android'
-const current = ref(null)
+const platform = ref('android')
+const isAndroid = computed(() => platform.value === 'android')
+const platLabel = computed(() => isAndroid.value ? 'Android' : 'iOS')
+const cfg = ref({ android: null, ios: null })        // 两个平台的已发布配置
+const current = computed(() => cfg.value[platform.value] || null)
 const online = ref([])
 const apks = ref([])
 const saving = ref(false)
@@ -130,42 +145,50 @@ function forceLabel(c) {
 function fmt(ts) { return ts ? new Date(ts).toLocaleString() : '-' }
 function mb(n) { return n ? (n / 1048576).toFixed(1) + ' MB' : '-' }
 
+// 切平台时把表单换成该平台的已发布内容（没发布过就清空）
+function fillForm() {
+  const c = current.value
+  if (c) {
+    Object.assign(form, { versionCode: c.versionCode, versionName: c.versionName, minVersionCode: c.minVersionCode, url: c.url, notes: c.notes || '', size: c.size || null })
+    forceAll.value = c.minVersionCode >= c.versionCode
+  } else {
+    Object.assign(form, { versionCode: 1, versionName: '', minVersionCode: 0, url: '', notes: '', size: null })
+    forceAll.value = true
+  }
+}
+watch(platform, fillForm)
+
 async function load() {
   try {
     const r = await getAppUpdate()
-    current.value = r.config?.[PLATFORM] || null
+    cfg.value = { android: r.config?.android || null, ios: r.config?.ios || null }
     online.value = r.online || []
-    if (current.value) {
-      Object.assign(form, {
-        versionCode: current.value.versionCode, versionName: current.value.versionName, minVersionCode: current.value.minVersionCode,
-        url: current.value.url, notes: current.value.notes || '', size: current.value.size || null
-      })
-      forceAll.value = current.value.minVersionCode >= current.value.versionCode
-    }
+    fillForm()
   } catch (e) {}
   try { apks.value = await listApk() } catch (e) {}
 }
 
 async function publish() {
   if (!form.versionCode || form.versionCode < 1) return ElMessage.warning('请填最新版本号（正整数）')
-  if (!/^https?:\/\//.test(form.url || '')) return ElMessage.warning('请先上传 APK 或填一个 http 下载地址')
+  const okUrl = isAndroid.value ? /^https?:\/\//.test(form.url || '') : /^(https?|itms-services):\/\//.test(form.url || '')
+  if (!okUrl) return ElMessage.warning(isAndroid.value ? '请先上传 APK 或填一个 http 下载地址' : '请填 App Store / TestFlight / itms-services 链接')
   saving.value = true
   try {
-    const r = await saveAppUpdate({ platform: PLATFORM, versionCode: form.versionCode, versionName: form.versionName, minVersionCode: effectiveMin.value, url: form.url, notes: form.notes, size: form.size })
+    const r = await saveAppUpdate({ platform: platform.value, versionCode: form.versionCode, versionName: form.versionName, minVersionCode: effectiveMin.value, url: form.url, notes: form.notes, size: isAndroid.value ? form.size : null })
     if (r.ok) { ElMessage.success(`已发布${r.pushed ? `，并已推送给 ${r.pushed} 个在线 App` : ''}`); await load() }
     else ElMessage.error(r.error || '保存失败')
   } catch (e) {} finally { saving.value = false }
 }
 
 async function clearRelease() {
-  await ElMessageBox.confirm('撤销后手机 App 不会再收到更新提示（已下载的 APK 不删）。确定？', '撤销发布', { type: 'warning' }).catch(() => { throw 0 }).then(async () => {
-    await clearAppUpdate(PLATFORM); ElMessage.success('已撤销'); current.value = null; await load()
+  await ElMessageBox.confirm(`撤销后 ${platLabel.value} App 不会再收到更新提示。确定？`, '撤销发布', { type: 'warning' }).catch(() => { throw 0 }).then(async () => {
+    await clearAppUpdate(platform.value); ElMessage.success('已撤销'); await load()
   }).catch(() => {})
 }
 
 function preview() {
   const code = Math.max((form.versionCode || 1) - 1, 0)
-  window.open(`${location.origin}/app/update?platform=${PLATFORM}&version_code=${code}`, '_blank')
+  window.open(`${location.origin}/app/update?platform=${platform.value}&version_code=${code}`, '_blank')
 }
 
 async function onPick(uploadFile) {

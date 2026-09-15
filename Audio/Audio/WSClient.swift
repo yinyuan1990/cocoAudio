@@ -32,6 +32,19 @@ final class WSClient: NSObject, ObservableObject {
     @Published var deviceSignal: DeviceSignal? = nil
     @Published var wifiList: [[String: Any]] = []
 
+    /// 服务器下发的 App 新版本（连接时服务器按我们上报的 version_code = Build 号比对，只在需要更新时才发 app_update；后台改配置也会立刻推）。
+    /// force = 本机 Build 号低于后台设的"最低允许版本号"：弹不可关闭的更新框，不更新不能用。iOS 不能 App 内装包，url 是 App Store / TestFlight / 企业签链接。
+    struct AppUpdate: Equatable {
+        let versionCode: Int; let versionName: String; let url: String; let notes: String; let force: Bool
+    }
+    @Published var appUpdate: AppUpdate? = nil
+    /// 非强制更新点了"稍后"：本次运行不再提示（下次启动重连时服务器会再发）
+    func dismissUpdate() { appUpdate = nil }
+
+    /// 本机 Build 号（Xcode 的 CURRENT_PROJECT_VERSION / Info.plist CFBundleVersion），后台"最新版本号"填的就是它
+    static var buildNumber: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
+    static var versionName: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
+
     var onAudioReceived: ((Data) -> Void)?
 
     private var task: URLSessionWebSocketTask?
@@ -86,6 +99,16 @@ final class WSClient: NSObject, ObservableObject {
                                                  level: obj["level"] as? Int, netMode: obj["net_mode"] as? String,
                                                  battery: obj["battery"] as? Int, battMv: obj["batt_mv"] as? Int,
                                                  charging: obj["charging"] as? Bool ?? false)
+            case "app_update":
+                // 只认比自己新的（服务器已判过，这里再兜底一次，防止后台填错把同版本也弹出来）
+                let code = obj["version_code"] as? Int ?? 0
+                if code > WSClient.buildNumber, (obj["update"] as? Bool ?? true) {
+                    self.appUpdate = AppUpdate(versionCode: code,
+                                               versionName: (obj["version_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "\(code)",
+                                               url: obj["url"] as? String ?? "",
+                                               notes: obj["notes"] as? String ?? "",
+                                               force: obj["force"] as? Bool ?? false)
+                }
             case "call_connected": self.callState = .inCall
             case "call_ended": self.callState = .ended("已结束")
             case "call_result":
@@ -125,9 +148,8 @@ final class WSClient: NSObject, ObservableObject {
 extension WSClient: URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         DispatchQueue.main.async { self.connected = true }
-        // 带上平台与版本，服务器日志里可区分 Android / iOS
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        sendJson(["type": "connect_app", "platform": "ios", "version": ver,
+        // 带上平台与版本，服务器日志里可区分 Android / iOS；version_code（Build 号）给服务器判断要不要提示更新
+        sendJson(["type": "connect_app", "platform": "ios", "version": WSClient.versionName, "version_code": WSClient.buildNumber,
                   "os": "iOS " + UIDevice.current.systemVersion])
         pingTimer?.invalidate()
         pingTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.sendJson(["type": "ping"]) }

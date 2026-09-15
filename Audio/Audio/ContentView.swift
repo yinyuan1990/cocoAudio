@@ -35,6 +35,11 @@ struct ContentView: View {
                            onSettings: { if deviceId.count >= 6 { showSettings = true } },
                            onWifi: { if deviceId.count >= 6 { ws.requestWifiScan(deviceId); showWifi = true } })
             }
+            // App 新版本提示（服务器连接时下发）。通话中不打断，挂断后再弹；强制更新的框盖住整个界面、关不掉，只能去更新
+            if let u = ws.appUpdate, !inCall {
+                UpdateOverlay(update: u, onLater: { ws.dismissUpdate() })
+                    .transition(.opacity).zIndex(10)
+            }
         }
         .onChange(of: deviceId) { _ in if deviceId.count >= 6 { ws.ensureConnected(); ws.checkDeviceStatus(deviceId) } }
         .onChange(of: ws.callState) { state in
@@ -44,6 +49,55 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView(deviceId: deviceId, signal: signal) }
         .sheet(isPresented: $showWifi) { WifiView(deviceId: deviceId) }
+    }
+}
+
+/// 新版本弹层。强制：半透明遮罩盖住全屏、点遮罩无效、没有"稍后"，只有"去更新"（打开后台填的 App Store / TestFlight / 企业签链接）。
+/// 非强制：多一个"稍后"，本次运行不再提示。
+private struct UpdateOverlay: View {
+    let update: WSClient.AppUpdate
+    let onLater: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+                .onTapGesture { if !update.force { onLater() } }
+            VStack(spacing: 14) {
+                Image(systemName: update.force ? "exclamationmark.arrow.triangle.2.circlepath" : "arrow.down.circle.fill")
+                    .font(.system(size: 40)).foregroundColor(update.force ? red : blue)
+                Text(update.force ? "需要更新才能继续使用" : "发现新版本")
+                    .font(.system(size: 19, weight: .bold)).foregroundColor(ink)
+                Text("最新版本 \(update.versionName)，当前 \(WSClient.versionName)（\(WSClient.buildNumber)）")
+                    .font(.system(size: 13)).foregroundColor(sub)
+                if !update.notes.isEmpty {
+                    Text(update.notes).font(.system(size: 14)).foregroundColor(ink)
+                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if update.force {
+                    Text("此版本为强制更新，更新完成前无法使用旧版。").font(.system(size: 13)).foregroundColor(red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button {
+                    if let u = URL(string: update.url) { openURL(u) }
+                } label: {
+                    Text("去更新").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .background(blue).clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .disabled(URL(string: update.url) == nil)
+                .padding(.top, 4)
+                if update.url.isEmpty {
+                    Text("后台还没填更新链接，请联系管理员").font(.system(size: 12)).foregroundColor(red)
+                }
+                if !update.force {
+                    Button("稍后") { onLater() }.font(.system(size: 15)).foregroundColor(sub)
+                }
+            }
+            .padding(24)
+            .background(Color.white).clipShape(RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 32)
+        }
     }
 }
 
@@ -290,6 +344,8 @@ private struct SettingsView: View {
             Form {
                 Section("设备") {
                     HStack { Text("设备 ID"); Spacer(); Text(deviceId).foregroundColor(.secondary) }
+                    // 方便客户核对装的是哪一版：版本名（Build 号）；Build 号就是后台"最新版本号"要填的那个数
+                    HStack { Text("App 版本"); Spacer(); Text("\(WSClient.versionName)（\(WSClient.buildNumber)）").foregroundColor(.secondary) }
                     // 板子当前网络：类型 · 名称 · 格数（离线 / 老固件没有类型信息时提示不在线）
                     HStack {
                         Text("当前网络"); Spacer()
