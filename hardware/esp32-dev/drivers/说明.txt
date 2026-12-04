@@ -1,0 +1,14 @@
+USB 串口驱动说明
+================
+
+板子插上电脑后，打开「设备管理器 → 端口(COM 和 LPT)」，看是否出现一个 COM 口：
+
+1. 出现 "Silicon Labs CP210x USB to UART Bridge (COMx)"  → 已识别，无需装驱动。
+2. 出现 "USB-SERIAL CH340 (COMx)"                        → 已识别，无需装驱动。
+3. 出现带黄色叹号的未知设备 / "CP2102 USB to UART Bridge Controller"：
+   - 解压本目录 CP210x_Universal_Windows_Driver.zip
+   - 右键叹号设备 → 更新驱动程序 → 浏览计算机 → 选解压出来的文件夹 → 完成。
+4. 如果是 CH340 芯片且没识别（很少见，Win10/11 自带驱动）：
+   到 https://www.wch.cn/downloads/CH341SER_EXE.html 下载 CH341SER.EXE 安装。
+
+注意：必须用「数据线」，只能充电的线插上电脑不会出现任何设备。
