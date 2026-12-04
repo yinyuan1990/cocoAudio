@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import path from 'path'
 
 // 联调服务器：本地 dev 时把 /api 与 /admin(ws) 代理到心声服务器
-const TARGET = 'http://8.162.5.160:40000'
+const TARGET = 'http://47.112.149.119:40000'
 
 export default defineConfig({
   plugins: [vue()],

@@ -13,7 +13,7 @@
  *   node devlog.js 123456 --net auto|wifi|4g  网络模式（固件 v21+；改了板子会重启按新模式联网）
  */
 const http = require('http');
-const HOST = process.env.HOST || '8.162.5.160', PORT = Number(process.env.PORT) || 40000;
+const HOST = process.env.HOST || '47.112.149.119', PORT = Number(process.env.PORT) || 40000;
 const USER = 'admin', PASS = 'xinsheng2026';
 
 const args = process.argv.slice(2);

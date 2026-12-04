@@ -17,7 +17,7 @@ ESP32 固件 v21a 起支持，`config.h` 里 `ENABLE_CELL 1`。
    ```
    [main] xinsheng_4g 1.1.0 IMEI 8623...
    [net] 4G 已就绪 <信号>
-   [ws] 连接 ws://8.162.5.160:40000/
+   [ws] 连接 ws://47.112.149.119:40000/
    [ws] 已连上服务器
    [stat] net true ws true csq 2x ...
    ```

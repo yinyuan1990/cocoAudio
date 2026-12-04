@@ -28,7 +28,7 @@ pcall(require, "sysplus")
 -- ===== 可调参数 =====
 local UART_ID   = 1
 local BAUD      = 921600           -- 与 ESP32 config.h 的 CELL_UART_BAUD 一致（v1.2.0 起 921600：通话下行 PCM 最高 32KB/s）
-local DEF_URL   = "ws://8.162.5.160:40000/"   -- 默认服务器；ESP32 上电后会通过配置帧下发覆盖
+local DEF_URL   = "ws://47.112.149.119:40000/"   -- 默认服务器；ESP32 上电后会通过配置帧下发覆盖
 local STATUS_MS = 5000             -- 多久主动上报一次状态
 local MAX_PL    = 1500
 -- 电话卡接电话（v21b）

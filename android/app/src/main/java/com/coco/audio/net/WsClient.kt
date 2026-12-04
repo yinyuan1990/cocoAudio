@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 心声 WebSocket 客户端（单例）。连接心声服务器，收发 JSON 信令与二进制语音。
  */
 object WsClient {
-    const val SERVER_URL = "ws://8.162.5.160:40000"
+    const val SERVER_URL = "ws://47.112.149.119:40000"
     private const val TAG = "WsClient"
 
     sealed class Conn { object Disconnected : Conn(); object Connecting : Conn(); object Connected : Conn() }

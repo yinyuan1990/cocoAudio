@@ -81,7 +81,7 @@
 #define WIFI_PASSWORD  "123456168"
 #define WIFI_SAVED_MAX 5
 
-#define WS_HOST        "8.162.5.160"
+#define WS_HOST        "47.112.149.119"
 #define WS_PORT        40000
 #define WS_PATH        "/"
 

@@ -1,6 +1,6 @@
 // 模拟 App：验证服务器是否转发 set_speaker_volume、是否推送 device_signal
 const WebSocket = require('ws');
-const ws = new WebSocket('ws://8.162.5.160:40000');
+const ws = new WebSocket('ws://47.112.149.119:40000');
 const DEV = '123456';
 const t0 = Date.now();
 const log = (...a) => console.log(`[+${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);

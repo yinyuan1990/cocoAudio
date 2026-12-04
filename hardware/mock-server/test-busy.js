@@ -1,6 +1,6 @@
 // 复现：A 正在与设备通话时，B 呼叫同一设备 -> 应收到 busy，A 不受影响；A 挂断后 B 再拨 -> 成功
 const WebSocket = require('ws');
-const URL = process.env.WS || 'ws://8.162.5.160:40000';
+const URL = process.env.WS || 'ws://47.112.149.119:40000';
 const DEV = '900003';
 const t = () => new Date().toLocaleTimeString();
 const open = (ws) => new Promise(r => ws.on('open', r));

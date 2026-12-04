@@ -12,15 +12,15 @@
 
 ```
 心声 App(安卓/iOS)  ⇄  云服务器(转发)  ⇄  硬件设备(ESP32) / AI 语音端
-        主叫/管理端         8.162.5.160:40000        被叫/终端
+        主叫/管理端         47.112.149.119:40000        被叫/终端
 ```
 
 - App 与设备**不直接通信**，全部经服务器按 6 位设备 ID 转发。
 - 一条 WebSocket 里同时跑两种数据：**JSON 文本信令** 与 **二进制语音帧**。
 - 语音编码：**IMA-ADPCM，8kHz/单声道/16bit**，每帧 60ms、251 字节。
 
-联调服务器（已部署，Docker，开机自启）：`ws://8.162.5.160:40000`
-管理后台：`http://8.162.5.160:40000/`（账号 `admin` / 密码 `xinsheng2026`）
+联调服务器（已部署，Docker，开机自启）：`ws://47.112.149.119:40000`
+管理后台：`http://47.112.149.119:40000/`（账号 `admin` / 密码 `xinsheng2026`）
 
 ---
 
@@ -113,7 +113,7 @@ App → 服务器：
 
 ### 4.1 接入流程
 
-1. 用 WebSocket 连接 `ws://8.162.5.160:40000`。
+1. 用 WebSocket 连接 `ws://47.112.149.119:40000`。
 2. 发送注册：`{"type":"connect_device","device_id":"900001"}`（选一个 AI 专属 ID）。
 3. 收到 `{"type":"incoming_call"}` → 回 `{"type":"call_accept"}`。
 4. 持续接收二进制帧：每 251 字节 → ADPCM 解码为 8kHz PCM → 送 ASR。
@@ -125,7 +125,7 @@ App → 服务器：
 
 ```js
 const WebSocket = require('ws');
-const ws = new WebSocket('ws://8.162.5.160:40000');
+const ws = new WebSocket('ws://47.112.149.119:40000');
 const AI_ID = '900001';
 
 ws.on('open', () => {
@@ -173,7 +173,7 @@ MODE=relay PORT=40000 node server.js       # 或用 Docker，见 server/README.m
 ### 管理后台
 ```bash
 cd admin && npm install && npm run dev      # 本地 http://localhost:3000（已代理到线上服务器）
-# 或 npm run build 后由服务器托管：http://8.162.5.160:40000/
+# 或 npm run build 后由服务器托管：http://47.112.149.119:40000/
 ```
 
 ### Android
@@ -192,7 +192,7 @@ cd admin && npm install && npm run dev      # 本地 http://localhost:3000（已
   > 这解释了"随便输 6 位 ID 都显示在线"——是 echo 模式的预期行为，不是 bug。
 - **relay（中转对讲）**：`check_device_status` 只有设备真的注册了才在线；App 与设备之间转发语音。**接真硬件或 AI 端时用这个。**
 
-切换：管理后台仪表盘一键切换，或 `POST http://8.162.5.160:40000/api/mode {"mode":"relay"}`（需登录 token）。
+切换：管理后台仪表盘一键切换，或 `POST http://47.112.149.119:40000/api/mode {"mode":"relay"}`（需登录 token）。
 
 联调建议：
 1. echo 模式：App 单独跑通"呼叫→听到自己"。
@@ -229,17 +229,18 @@ cd admin && npm install && npm run dev      # 本地 http://localhost:3000（已
 
 ## 九、hardware/ 目录说明（板子固件、烧录、调试工具）
 
-2026-12-04 从 `E:\esoft\audio` 整理进仓库，内容原样复制、未做修改。板子是 **ESP32-Audio-Kit V2.2（ES8388 编解码，Arduino 框架，无 PSRAM）**，可外接合宙 **Air780EHV** 4G 模块。
+2026-12-04 从 `E:\esoft\audio` 整理进仓库。板子是 **ESP32-Audio-Kit V2.2（ES8388 编解码，Arduino 框架，无 PSRAM）**，可外接合宙 **Air780EHV** 4G 模块。
 
-> 服务器已于 2026-12-04 迁到 `47.112.149.119:40000`，旧节点 `8.162.5.160` 停用。本目录里的固件和脚本**默认地址仍是旧节点**，用之前要改，见 9.6。
+> 服务器已于 2026-12-04 迁到 `47.112.149.119:40000`，旧节点 `8.162.5.160` 停用。本目录里源码和脚本的服务器地址**已全部改成新 IP**，除此之外内容与原件一致。
+> **例外：`xinsheng-update-v28.9.zip` 是原样保留的，里面预编译好的固件仍然连旧节点**，直接烧它板子连不上新服务器，要从源码重新编译，见 9.3 和 9.6。
 
 ### 9.1 目录一览
 
 ```
 hardware/
-├── xinsheng-update-v28.9.zip        固件升级包（预编译固件 + 源码 + 烧录脚本 + 改过的库），烧板子用这个
+├── xinsheng-update-v28.9.zip        固件升级包原件（预编译固件 + 源码 + 烧录脚本 + 改过的库）；里面的服务器地址是旧节点
 ├── esp32-dev/                       上面那个升级包里可读的部分，解出来方便直接看和对比
-│   ├── sketchbook/xinsheng_device/  固件源码（15 个文件）
+│   ├── sketchbook/xinsheng_device/  固件源码（15 个文件），config.h 的服务器地址已改成新 IP
 │   ├── air780ehv/                   4G 模块里跑的程序 main.lua + 下载/接线说明
 │   ├── drivers/                     CP210x USB 串口驱动
 │   ├── build.cmd upload.cmd flash.cmd monitor.cmd acli.cmd 安装.cmd setup.ps1
@@ -255,11 +256,11 @@ hardware/
 
 | 版本 | 情况 |
 |---|---|
-| **v28.9** | 仓库里这一版，2026-09-15 打包。是这台电脑上能找到的**最新且完整**的一版：升级包、源码、预编译固件三者一致（已逐文件比对）。 |
-| v28.10 ~ v28.12-r9 | 板子**实际刷过**更新的版本，但源码和升级包在这台电脑上**没有找到**，交接文档也没记录，需要从当时开发用的那台电脑找回。 |
-| v28（`xinsheng-update-v28.zip`） | 只是 v28 系列的第一版（09-15 17:45），之后当天又迭代了 v28.1 ~ v28.9，**不是**最后一版。 |
+| **v28.9** | 仓库里这一版，2026-09-15 20:00 打包，是我方 v28 系列的最后一个升级包。`esp32-dev/` 里的源码取自这个包（已逐文件比对一致），之后只改了 `config.h` 里的服务器地址。 |
+| v28（`xinsheng-update-v28.zip`） | v28 系列的第一版（09-15 17:45），当天又迭代了 v28.1 ~ v28.9。v2 ~ v28.8 各版升级包都还在 `E:\esoft\audio`，没放进仓库。 |
+| v28.10 ~ v28.12-r9 | 板子后来实际刷过的版本，是对方在我方 v28 版本基础上**自行优化**的，源码和升级包不在我方，仓库里没有。 |
 
-更新版本的依据是服务器会话日志里板子注册时上报的 `fw` 字段（日志在服务器 `/opt/audio/logs/sessions-*.jsonl`）：
+后面这些版本的依据是服务器会话日志里板子注册时上报的 `fw` 字段（日志在服务器 `/opt/audio/logs/sessions-*.jsonl`）：
 
 | 日志日期 | 板子上报的固件 |
 |---|---|
@@ -272,7 +273,7 @@ hardware/
 | 2026-11-17 | v28.12-r4 |
 | 2026-11-23 | **v28.12-r9**（最后一次上线记录） |
 
-也就是说：**用仓库里的 v28.9 重新烧板子，会把板子从 v28.12-r9 降回 v28.9**，10 月底以后做的改动会丢。
+也就是说：**用仓库里的 v28.9 重新烧板子，会把板子从 v28.12-r9 换回 v28.9**，对方后来做的优化会被覆盖。
 
 ### 9.3 怎么给板子烧固件
 
@@ -281,15 +282,18 @@ hardware/
 - `E:\esoft\audio\esp32-dev\`（已装好，可直接用），或
 - `E:\esoft\audio\xinsheng-esp32-dev.exe`（约 800MB 自解压包，给新电脑用：解压到**纯英文、无空格**路径如 `D:\esp32-dev`，双击 `安装.cmd`）。
 
-**只烧录、不改代码（最常用）：**
+**让板子连新服务器（现在要用这个流程，需要编译）：**
 
-1. 把 `hardware/xinsheng-update-v28.9.zip` 解压，覆盖到完整环境的 `esp32-dev\` 根目录。
-2. 用**数据线**接板子上标 `UART` 的 USB 口，设备管理器里应出现 COM 口（没有就装 `drivers/` 里的 CP210x 驱动）。
-3. 双击 `flash.cmd`（或 `flash.cmd COM5` 指定串口）。它烧的是 `build\out\` 里预编译好的固件，不编译，约 30~60 秒。
-4. 卡在 `Connecting.....`：按住板上 **BOOT**，点一下 **RST**，先松 RST 再松 BOOT。
-5. 双击 `monitor.cmd` 看串口日志，开头会打印 `心声 设备端固件 v28.9`。
+1. 把 `hardware/xinsheng-update-v28.9.zip` 解压，覆盖到完整环境的 `esp32-dev\` 根目录（带进来改过的三个库和各脚本）。
+2. 用仓库里的 `hardware/esp32-dev/sketchbook/xinsheng_device/config.h` 覆盖完整环境里的同名文件；或者直接把那里的 `WS_HOST` 改成 `47.112.149.119`。**这一步不做，编出来的固件还是连旧节点。**
+3. 用**数据线**接板子上标 `UART` 的 USB 口，设备管理器里应出现 COM 口（没有就装 `drivers/` 里的 CP210x 驱动）。
+4. 双击 `upload.cmd`（或 `upload.cmd COM5` 指定串口），编译 + 烧录，第一次编译要几分钟。
+5. 卡在 `Connecting.....`：按住板上 **BOOT**，点一下 **RST**，先松 RST 再松 BOOT。
+6. 双击 `monitor.cmd` 看串口日志，开头会打印 `心声 设备端固件 v28.9`，之后应出现“已注册”。
 
-**改了代码再烧：** 改 `sketchbook\xinsheng_device\config.h`（所有可调参数都在这一个文件里）→ 双击 `upload.cmd`（编译 + 烧录）或 `build.cmd`（只编译）。
+**只烧录、不编译：** 解压升级包后双击 `flash.cmd`，它烧的是 `build\out\` 里预编译好的固件，约 30~60 秒。**注意升级包里预编译的这份连的是旧节点 `8.162.5.160`**，现在烧它没有用；等按上面流程编译过一次，`build\out\` 里就是新地址的固件，再用 `flash.cmd` 给别的板子烧才对。
+
+**改别的参数再烧：** 改 `sketchbook\xinsheng_device\config.h`（所有可调参数都在这一个文件里）→ 双击 `upload.cmd`（编译 + 烧录）或 `build.cmd`（只编译）。
 
 | 脚本 | 作用 |
 |---|---|
@@ -357,18 +361,30 @@ node devlog.js 123456 --mode bt_speaker        # 远程切到蓝牙音箱模式�
 - `adpcm-ref.js`：App 端 `AdpcmCodec.kt` 的逐行 JS 转写，移植编解码时用来对照，固件自检指纹由它算出。
 - `voice/make_voice.py`：文字 → edge-tts 合成 → 8kHz → ADPCM → 生成 `voice_prompts.h`。要加或改提示语就改脚本里的 `PROMPTS` 表重跑，再重新编译固件。依赖 `pip install edge-tts`、PATH 里有 `ffmpeg`、需要联网。旁边三个 `*_8k.wav` 是现有三句提示音。
 
-### 9.6 换服务器后要改的地址
+### 9.6 服务器地址都写在哪
 
-| 位置 | 现在的值 | 怎么改 |
+2026-12-04 换服务器时，仓库里下面这些位置**都已改成新 IP `47.112.149.119`**。以后再换服务器，照这张表改一遍。
+
+| 位置 | 说明 |
+|---|---|
+| 固件 `hardware/esp32-dev/sketchbook/xinsheng_device/config.h` 的 `WS_HOST` | 改完要**重新编译并烧录**才生效 |
+| 4G 模块 `hardware/esp32-dev/air780ehv/main.lua` 的 `DEF_URL` | 只是默认值，板子上电后会把 `config.h` 里的地址下发覆盖；要让模块单独上电也连新服务器，需用 LuaTools 重新下载 |
+| Android `android/.../net/WsClient.kt` 的 `SERVER_URL` | 改完要重新打包 APK |
+| iOS `Audio/Audio/WSClient.swift` 的 `serverURL` | 改完要用 Xcode 重新打包 |
+| `server/server.js` 里 APK 下载地址的兜底值 | 只在请求没带 Host 头时用到 |
+| `admin/vite.config.js` 的 `TARGET` | 本地 `npm run dev` 时代理到的服务器 |
+| `hardware/mock-server/` 下的脚本 | `devlog.js` 可用环境变量 `HOST` 覆盖，`test-busy.js`、`test-signal-path.js`、`test-new-features.js`、`test-reconnect.js` 可用 `WS` 覆盖；`analyze-rec.js`、`verify-new-features.js` 是写死的。`fake-device.js`、`test-app.js` 默认连本机 `ws://127.0.0.1:8080`，连线上要设 `$env:WS='ws://47.112.149.119:40000'` |
+| 各说明文档 | 本文件、`server/README.md`、`admin/README.md`、`docs/硬件对接文档.html`、`hardware/esp32-dev/` 下两个 README |
+
+**改了源码不等于已经生效，下面这些还是旧地址，需要动手：**
+
+| 东西 | 现状 | 要做什么 |
 |---|---|---|
-| 固件 `config.h` 的 `WS_HOST` | `8.162.5.160` | 改成新 IP 后**重新编译并烧录**，否则板子连不上新服务器 |
-| 4G 模块 `air780ehv/main.lua` 的 `DEF_URL` | `ws://8.162.5.160:40000/` | 只是默认值，板子上电后会把 `config.h` 里的地址下发覆盖；板子固件改了它就跟着变 |
-| `devlog.js` | 默认旧 IP | 支持环境变量：PowerShell 里 `$env:HOST='47.112.149.119'` 后再运行 |
-| `fake-device.js`、`test-app.js` | 默认 `ws://127.0.0.1:8080` | `$env:WS='ws://47.112.149.119:40000'` |
-| `test-busy.js`、`test-signal-path.js`、`test-new-features.js` | 默认旧 IP | `$env:WS='ws://47.112.149.119:40000'` |
-| `test-reconnect.js` | WS 地址可用 `$env:WS` 覆盖，但登录和查询的 HTTP 地址写死 | 需要改文件 |
-| `analyze-rec.js`、`verify-new-features.js` | 写死旧 IP | 需要改文件 |
-| Android `WsClient.kt`、iOS `WSClient.swift` | 写死旧 IP | 改后重新打包 App |
+| 已经烧在板子里的固件 | 连旧节点 | 按 9.3 的流程重新编译、烧录 |
+| `hardware/xinsheng-update-v28.9.zip` 里的预编译固件和源码 | 连旧节点（原件未改） | 不要直接烧；编译出新固件后可重新打一个升级包替换 |
+| 完整开发环境 `E:\esoft\audio\esp32-dev\` 里的 `config.h` | 连旧节点 | 编译前用仓库里的 `config.h` 覆盖，见 9.3 第 2 步 |
+| 仓库根目录的 `a.apk`、`b.ipa`，以及用户手机上已装的 App | 连旧节点 | 重新打包并发给用户 |
+| 服务器后台“App 更新”里登记的下载地址 | `http://8.162.5.160:40000/app/dl/xs.apk`，且那个 `xs.apk` 本身也是连旧节点的旧包 | 新 APK 打好后在后台重新上传、发布 |
 
 ### 9.7 没放进仓库的东西（都还在 `E:\esoft\audio`）
 

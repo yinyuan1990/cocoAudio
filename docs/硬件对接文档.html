@@ -96,14 +96,14 @@
     <h2 id="s0"><span class="no">0</span>联调服务器（已就绪，直接连）</h2>
     <div class="server-box">
       <div class="lbl">WEBSOCKET 服务器地址</div>
-      <div class="addr">ws://8.162.5.160:40000</div>
+      <div class="addr">ws://47.112.149.119:40000</div>
       <div class="st">状态：已部署（Docker，开机自启）　·　默认 echo 回环模式，联调硬件时切 relay 中转模式</div>
     </div>
     <ul>
       <li><strong>echo 模式</strong>（默认）：服务器把收到的语音原样回传，用来单独验证一端（App 或设备）的音频通道是否正常。</li>
       <li><strong>relay 模式</strong>：服务器在 App 和设备之间转发信令与语音，用于真正的双方对讲联调。接硬件时我方切到此模式。</li>
     </ul>
-    <div class="callout info"><b>给硬件同学：</b>你们的 ESP32 直接连 <code>ws://8.162.5.160:40000</code>，按第 5.2 节的设备协议注册、接听、收发语音即可，不必等任何第三方。</div>
+    <div class="callout info"><b>给硬件同学：</b>你们的 ESP32 直接连 <code>ws://47.112.149.119:40000</code>，按第 5.2 节的设备协议注册、接听、收发语音即可，不必等任何第三方。</div>
 
     <!-- 1 -->
     <h2 id="s1"><span class="no">1</span>系统是做什么的</h2>
@@ -112,7 +112,7 @@
     <table>
       <tr><th style="width:180px">项目</th><th>值</th></tr>
       <tr><td>通信方式</td><td>WebSocket 长连接</td></tr>
-      <tr><td>联调服务器</td><td><code>ws://8.162.5.160:40000</code>（我方已部署）</td></tr>
+      <tr><td>联调服务器</td><td><code>ws://47.112.149.119:40000</code>（我方已部署）</td></tr>
       <tr><td>信令格式</td><td>JSON 文本帧</td></tr>
       <tr><td>语音格式</td><td><strong>二进制帧</strong>，IMA-ADPCM，8kHz / 单声道 / 16bit</td></tr>
       <tr><td>设备标识</td><td>6 位数字 ID</td></tr>
@@ -123,7 +123,7 @@
     <h2 id="s2"><span class="no">2</span>系统架构</h2>
 <pre class="ascii">┌─────────────┐   WebSocket(JSON信令 + 二进制语音)   ┌──────────────┐   WebSocket   ┌────────────────┐
 │  心声 App    │ ───────────────────────────────────▶ │  云服务器      │ ◀───────────▶ │ 硬件设备(ESP32) │
-│ (安卓/iOS)   │ ◀─────────────────────────────────── │ 8.162.5.160   │   (转发)      │  被叫/终端      │
+│ (安卓/iOS)   │ ◀─────────────────────────────────── │ 47.112.149.119   │   (转发)      │  被叫/终端      │
 └─────────────┘                                       │   :40000      │               └────────────────┘
                                                        └──────────────┘
         主叫 / 管理端                                     我方已部署验证              硬件方开发（本次重点）</pre>
@@ -135,7 +135,7 @@
 
     <!-- 3 -->
     <h2 id="s3"><span class="no">3</span>通话完整流程（时序）</h2>
-<pre class="ascii">App                          服务器(8.162.5.160:40000)       设备(ESP32)
+<pre class="ascii">App                          服务器(47.112.149.119:40000)       设备(ESP32)
  │  {"type":"connect_app"}      │                             │
  │ ───────────────────────────▶│◀── {"type":"connect_device","device_id":"123456"} ──│ 开机注册
  │  查询在线 check_device_status │                             │
@@ -219,7 +219,7 @@
     <h2 id="s6"><span class="no">6</span>硬件端需要实现的功能</h2>
     <ol>
       <li><strong>联网</strong>：开机连 WiFi（保存的 SSID/密码），连不上进入配网模式（首次配网方式：AP 热点或蓝牙，由设备端设计）。</li>
-      <li><strong>WebSocket 客户端</strong>：连 <code>ws://8.162.5.160:40000</code>，断线自动重连 + 心跳。</li>
+      <li><strong>WebSocket 客户端</strong>：连 <code>ws://47.112.149.119:40000</code>，断线自动重连 + 心跳。</li>
       <li><strong>注册</strong>：连上后发 <code>connect_device</code> + 6 位 ID。</li>
       <li><strong>来电/接听</strong>：收 <code>incoming_call</code> → 回 <code>call_accept</code> → 进入通话。</li>
       <li><strong>音频</strong>：ES8388 采集 8kHz PCM → IMA-ADPCM 编码 → 251 字节二进制帧发送；收二进制帧 → 解码 → 喇叭放音。</li>
@@ -253,7 +253,7 @@
     <!-- 8 -->
     <h2 id="s8"><span class="no">8</span>快速联调步骤（硬件方）</h2>
     <ol>
-      <li>ESP32 连上 WiFi，建立到 <code>ws://8.162.5.160:40000</code> 的 WebSocket 连接。</li>
+      <li>ESP32 连上 WiFi，建立到 <code>ws://47.112.149.119:40000</code> 的 WebSocket 连接。</li>
       <li>发送 <code>{"type":"connect_device","device_id":"123456"}</code> 注册（ID 与 App 里输入的一致）。</li>
       <li>用 App（心声）输入 <code>123456</code> 呼叫；设备收到 <code>incoming_call</code> 后回 <code>call_accept</code>。</li>
       <li>进入通话：麦克风 PCM→ADPCM→发二进制；收二进制→解码→喇叭。先用<strong>听筒或小音量</strong>避免啸叫。</li>
@@ -262,7 +262,7 @@
     <div class="callout info"><b>先做最小验证</b>硬件同学可以先不接 App：连服务器（echo 模式）后，自己发一帧 251 字节 ADPCM，能原样收回即说明"连接+收发二进制"通道正常，再逐步加入真实音频。</div>
 
     <div class="doc-foot">
-      心声 语音对讲系统 · 硬件对接文档 v1.1 · 联调服务器 ws://8.162.5.160:40000（已部署验证）· 协议依据 App 反编译源码 + 我方服务器实现
+      心声 语音对讲系统 · 硬件对接文档 v1.1 · 联调服务器 ws://47.112.149.119:40000（已部署验证）· 协议依据 App 反编译源码 + 我方服务器实现
     </div>
   </main>
 </div>

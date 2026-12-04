@@ -190,7 +190,7 @@ function updateFor(platform, versionCode) {
     update: mine < c.versionCode, force: mine < (c.minVersionCode || 0),
   };
 }
-const dlBase = (req) => process.env.PUBLIC_BASE || `http://${req.headers.host || '8.162.5.160:40000'}`;
+const dlBase = (req) => process.env.PUBLIC_BASE || `http://${req.headers.host || '47.112.149.119:40000'}`;
 const apkInfo = (req, name) => { const st = fs.statSync(path.join(APK_DIR, name)); return { name, size: st.size, mtime: st.mtimeMs, url: `${dlBase(req)}/app/dl/${encodeURIComponent(name)}` }; };
 
 // ---------------- HTTP 管理 API ----------------

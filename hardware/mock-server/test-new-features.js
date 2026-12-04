@@ -1,6 +1,6 @@
 // 模拟 App：连服务器，监听 device_signal，并下发 set_speaker_volume，验证服务器新逻辑
 const WebSocket = require('ws');
-const URL = process.env.WS || 'ws://8.162.5.160:40000';
+const URL = process.env.WS || 'ws://47.112.149.119:40000';
 const DEV = process.argv[2] || '123456';
 const ws = new WebSocket(URL);
 const t = () => new Date().toLocaleTimeString();

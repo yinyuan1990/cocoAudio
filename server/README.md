@@ -14,7 +14,7 @@ docker rm -f xinsheng && docker run -d --name xinsheng --restart unless-stopped 
 ```
 
 - 对外地址：`ws://<服务器IP>:40000`
-- 当前联调服务器：`ws://8.162.5.160:40000`
+- 当前联调服务器：`ws://47.112.149.119:40000`
 - 查看日志：`docker logs -f xinsheng`
 
 ## 协议

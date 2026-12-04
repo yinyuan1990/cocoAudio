@@ -22,7 +22,7 @@
     <el-card shadow="never" class="mt">
       <template #header><span>服务器信息</span></template>
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="WebSocket 地址">ws://8.162.5.160:40000</el-descriptions-item>
+        <el-descriptions-item label="WebSocket 地址">ws://{{ wsHost }}</el-descriptions-item>
         <el-descriptions-item label="当前模式">{{ rt.stats.mode }}</el-descriptions-item>
         <el-descriptions-item label="端口">{{ rt.stats.port }}</el-descriptions-item>
         <el-descriptions-item label="实时连接">{{ rt.connected ? '已连接' : '未连接' }}</el-descriptions-item>
@@ -38,6 +38,7 @@ import { useRealtimeStore } from '@/stores/realtime'
 import { setMode } from '@/api/admin'
 
 const rt = useRealtimeStore()
+const wsHost = computed(() => (typeof location !== 'undefined' ? location.host : '47.112.149.119:40000'))
 const uptime = computed(() => {
   const s = rt.stats.uptimeSec || 0, h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
   return `${h}h ${m}m ${sec}s`

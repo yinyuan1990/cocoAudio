@@ -5,7 +5,7 @@ import UIKit
 /// 心声 WebSocket 客户端。收发 JSON 信令与二进制语音。
 final class WSClient: NSObject, ObservableObject {
     static let shared = WSClient()
-    static let serverURL = "ws://8.162.5.160:40000"
+    static let serverURL = "ws://47.112.149.119:40000"
 
     enum CallState: Equatable { case idle, calling, inCall, ended(String) }
 

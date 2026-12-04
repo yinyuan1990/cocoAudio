@@ -8,7 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const HOST = '8.162.5.160', PORT = 40000;
+const HOST = '47.112.149.119', PORT = 40000;
 const OUT = path.join(__dirname, 'rec');
 fs.mkdirSync(OUT, { recursive: true });
 
