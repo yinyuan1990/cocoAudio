@@ -39,6 +39,7 @@ cocoAudio/
 ├── Audio/            iOS 客户端 (SwiftUI)
 │   └── Audio/{AdpcmCodec,WSClient,AudioEngine,CallController,ContentView}.swift
 ├── docs/             硬件对接文档.html / 方案A界面 / 系统讲解图 / 图标
+├── hardware/         板子固件 v28.9（源码 + 升级包）、烧录脚本、调试工具 —— 详见第九章
 ├── 硬件对接文档.html  (docs 同款，给硬件客户)
 └── AI对接文档.md      本文件
 ```
@@ -223,3 +224,162 @@ cd admin && npm install && npm run dev      # 本地 http://localhost:3000（已
 - **明文 ws + 固定口令**：仅供内部联调，正式上线需加 HTTPS/WSS 与更强鉴权。
 - **4G**：ESP32-A1S 仅 WiFi，`switch_network:4g` 需外挂 4G 模组。
 - 服务器为单进程内存态转发，重启后在线状态清空（会话日志已落盘 `/opt/audio/logs`）。
+
+---
+
+## 九、hardware/ 目录说明（板子固件、烧录、调试工具）
+
+2026-12-04 从 `E:\esoft\audio` 整理进仓库，内容原样复制、未做修改。板子是 **ESP32-Audio-Kit V2.2（ES8388 编解码，Arduino 框架，无 PSRAM）**，可外接合宙 **Air780EHV** 4G 模块。
+
+> 服务器已于 2026-12-04 迁到 `47.112.149.119:40000`，旧节点 `8.162.5.160` 停用。本目录里的固件和脚本**默认地址仍是旧节点**，用之前要改，见 9.6。
+
+### 9.1 目录一览
+
+```
+hardware/
+├── xinsheng-update-v28.9.zip        固件升级包（预编译固件 + 源码 + 烧录脚本 + 改过的库），烧板子用这个
+├── esp32-dev/                       上面那个升级包里可读的部分，解出来方便直接看和对比
+│   ├── sketchbook/xinsheng_device/  固件源码（15 个文件）
+│   ├── air780ehv/                   4G 模块里跑的程序 main.lua + 下载/接线说明
+│   ├── drivers/                     CP210x USB 串口驱动
+│   ├── build.cmd upload.cmd flash.cmd monitor.cmd acli.cmd 安装.cmd setup.ps1
+│   ├── README.md                    板子使用说明（配网、按键、灯、调参表）——最全的一份
+│   └── 升级说明.txt                  v28.9 及之前各版本的改动与测试步骤
+├── mock-server/                     电脑上跑的 Node 调试脚本（看板子日志、抓语音、模拟设备、回归测试）
+└── tools/
+    ├── adpcm-ref.js                 App 端 ADPCM 算法的 JS 参考实现
+    └── voice/                       板子语音提示生成器
+```
+
+### 9.2 固件版本（先看这个）
+
+| 版本 | 情况 |
+|---|---|
+| **v28.9** | 仓库里这一版，2026-09-15 打包。是这台电脑上能找到的**最新且完整**的一版：升级包、源码、预编译固件三者一致（已逐文件比对）。 |
+| v28.10 ~ v28.12-r9 | 板子**实际刷过**更新的版本，但源码和升级包在这台电脑上**没有找到**，交接文档也没记录，需要从当时开发用的那台电脑找回。 |
+| v28（`xinsheng-update-v28.zip`） | 只是 v28 系列的第一版（09-15 17:45），之后当天又迭代了 v28.1 ~ v28.9，**不是**最后一版。 |
+
+更新版本的依据是服务器会话日志里板子注册时上报的 `fw` 字段（日志在服务器 `/opt/audio/logs/sessions-*.jsonl`）：
+
+| 日志日期 | 板子上报的固件 |
+|---|---|
+| 2026-09-16、09-24、10-25 | v28.9 |
+| 2026-10-21、10-23 | v26、v28.4（旧版本短暂出现，原因未查，可能是另一块板子或临时回刷） |
+| 2026-10-26 | v28.10 |
+| 2026-10-27 | v28.11、v28.11a ~ d、v28.12-linear |
+| 2026-10-28 | v28.12 |
+| 2026-11-13 | v28.12-r3 |
+| 2026-11-17 | v28.12-r4 |
+| 2026-11-23 | **v28.12-r9**（最后一次上线记录） |
+
+也就是说：**用仓库里的 v28.9 重新烧板子，会把板子从 v28.12-r9 降回 v28.9**，10 月底以后做的改动会丢。
+
+### 9.3 怎么给板子烧固件
+
+仓库里的 `esp32-dev/` **不是完整的开发环境**，只有源码、脚本和文档，缺编译器、板卡包和大部分依赖库（共约 6.5GB，放不进 Git）。完整环境在：
+
+- `E:\esoft\audio\esp32-dev\`（已装好，可直接用），或
+- `E:\esoft\audio\xinsheng-esp32-dev.exe`（约 800MB 自解压包，给新电脑用：解压到**纯英文、无空格**路径如 `D:\esp32-dev`，双击 `安装.cmd`）。
+
+**只烧录、不改代码（最常用）：**
+
+1. 把 `hardware/xinsheng-update-v28.9.zip` 解压，覆盖到完整环境的 `esp32-dev\` 根目录。
+2. 用**数据线**接板子上标 `UART` 的 USB 口，设备管理器里应出现 COM 口（没有就装 `drivers/` 里的 CP210x 驱动）。
+3. 双击 `flash.cmd`（或 `flash.cmd COM5` 指定串口）。它烧的是 `build\out\` 里预编译好的固件，不编译，约 30~60 秒。
+4. 卡在 `Connecting.....`：按住板上 **BOOT**，点一下 **RST**，先松 RST 再松 BOOT。
+5. 双击 `monitor.cmd` 看串口日志，开头会打印 `心声 设备端固件 v28.9`。
+
+**改了代码再烧：** 改 `sketchbook\xinsheng_device\config.h`（所有可调参数都在这一个文件里）→ 双击 `upload.cmd`（编译 + 烧录）或 `build.cmd`（只编译）。
+
+| 脚本 | 作用 |
+|---|---|
+| `flash.cmd [COMx]` | 烧预编译固件，不编译 |
+| `upload.cmd [COMx]` | 编译 + 烧录 |
+| `build.cmd` | 只编译，产物在 `build\out\` |
+| `monitor.cmd [COMx]` | 串口日志（烧录前要先关掉它，否则占着串口） |
+| `acli.cmd` | arduino-cli 入口，如 `acli.cmd board list` 看串口 |
+| `安装.cmd` / `setup.ps1` | 新电脑首次使用：装驱动 + 自检 + 试编译 |
+
+编译参数：开发板 `esp32:esp32:esp32`，`PSRAM=disabled`，分区 `huge_app`，烧录速率 921600。注意 `setup.ps1` 里试编译用的还是早期参数（`PSRAM=enabled`、`min_spiffs`），与上面三个脚本不一致，试编译失败不代表环境坏了（此项未实测）。
+
+依赖库共 7 个。升级包自带改过的 3 个：`NimBLE-Arduino`、`ESP32-A2DP`、`WiFiManager`；另外 4 个 `WebSockets`、`ArduinoJson`、`audio-tools`、`audio-driver` 只在完整环境的 `sketchbook\libraries\` 里。
+
+### 9.4 固件源码结构（`esp32-dev/sketchbook/xinsheng_device/`）
+
+| 文件 | 内容 |
+|---|---|
+| `config.h` | **所有可调参数**：固件版本 `FW_VERSION`、设备号 `DEVICE_ID`、预存 WiFi、服务器 `WS_HOST`/`WS_PORT`、音量增益、蓝牙、4G、电池等 |
+| `xinsheng_device.ino` | 主程序：联网、WebSocket 信令、通话状态机、配网、按键与三色灯 |
+| `adpcm.h/.cpp` | IMA-ADPCM 编解码（与 App 逐字节一致，见第三章 3.3） |
+| `ble_link.h/.cpp` | 蓝牙直连（BLE）传输层，基于 NimBLE（v16 起，v19 起默认关闭） |
+| `bt_speaker.h/.cpp` | 蓝牙音箱模式：放歌（A2DP）+ 接电话（HFP）（v19 / v20 起） |
+| `cell_link.h/.cpp` | 与 4G 模块的串口链路（v21a 起） |
+| `log.h/.cpp` | 分模块日志，并上送服务器供远程查看（v17 起） |
+| `voice.h/.cpp`、`voice_prompts.h` | 语音提示“WiFi/4G/蓝牙已连接”（v26 起）；`voice_prompts.h` 是生成的，不要手改 |
+
+板子速查（细节都在 `esp32-dev/README.md`）：
+
+- **设备号** `123456`（App 里输入它呼叫）；蓝牙名 `XS-123456`；配网热点 `XinSheng-123456`，手机连上后打开 `192.168.4.1`，只支持 2.4GHz。
+- **两种模式**：对讲 ↔ 蓝牙音箱，板上 **KEY2 长按 5 秒**切换，重启后记住。蓝牙音箱模式下板子不连服务器，App 呼不进来。
+- **灯**：红 = 走 WiFi，蓝 = 走 4G，绿 = 蓝牙音箱；常亮 = 在线，半秒一闪 = 正在连，1 秒一闪 = 配网热点，快闪 = 通话中。
+- **4G 模块接线**：板子 IO23 → 模块 PIN17，板子 IO18 ← 模块 PIN18，GND 共地，模块单独 USB-C 供电，波特率 921600。模块程序用合宙 LuaTools 下载，步骤见 `esp32-dev/air780ehv/README.md`。
+- **改源码的坑**：不要用 PowerShell 的 `Get-Content | Set-Content` 重写源文件，会把无 BOM 的 UTF-8 中文整文件变乱码；用编辑器改。
+
+### 9.5 调试工具（`mock-server/`）
+
+都是电脑上跑的 Node 脚本，先在该目录执行一次 `npm install`。
+
+| 脚本 | 用途 | 用法 |
+|---|---|---|
+| `devlog.js` | **远程看板子日志、查状态、改设置**（固件 v17+，不用接串口线） | 见下 |
+| `analyze-rec.js` | **语音抓包分析**：让服务器录一段通话，下载、解码成 WAV 并给出噪声诊断，输出到 `mock-server/rec/` | `node analyze-rec.js --start 123456 40` 开录 40 秒，通话后 `node analyze-rec.js 123456` |
+| `fake-device.js` | **模拟一块板子**：注册设备号、自动接听、语音原样回传。没有真板子时联调 App 用 | `node fake-device.js 900001` |
+| `test-app.js` | 模拟 App 把协议完整走一遍并逐项断言（配合 echo 模式） | `node test-app.js` |
+| `test-busy.js` | 回归：通话中第二个人呼叫应收到 busy | `node test-busy.js` |
+| `test-reconnect.js` | 回归：设备重连后旧连接关闭，不应被误判下线 | `node test-reconnect.js` |
+| `test-signal-path.js` | 回归：设备信号强度经服务器转发给 App | `node test-signal-path.js` |
+| `test-new-features.js`、`verify-new-features.js` | 回归：喇叭音量下发、`device_signal` 推送 | `node test-new-features.js 123456` |
+| `最小验证方案.md` | 项目最早期的三阶段验证思路，历史文档，里面提到的 `server.js` 已被仓库的 `server/` 取代 | — |
+
+`devlog.js` 常用命令：
+
+```bash
+node devlog.js 123456                  # 拉最近 200 行板子日志
+node devlog.js 123456 --follow         # 实时跟随（Ctrl+C 退出）
+node devlog.js 123456 --state          # 在线表：网络、状态、内存、蓝牙
+node devlog.js 123456 --level ble 3    # 改某模块日志级别（sys/net/ws/audio/ble/cmd/all，0~3）
+node devlog.js 123456 --net auto|wifi|4g       # 切网络模式，板子会重启
+node devlog.js 123456 --mode bt_speaker        # 远程切到蓝牙音箱模式（切过去板子就断网，回来只能按键）
+```
+
+`tools/` 下的两个：
+
+- `adpcm-ref.js`：App 端 `AdpcmCodec.kt` 的逐行 JS 转写，移植编解码时用来对照，固件自检指纹由它算出。
+- `voice/make_voice.py`：文字 → edge-tts 合成 → 8kHz → ADPCM → 生成 `voice_prompts.h`。要加或改提示语就改脚本里的 `PROMPTS` 表重跑，再重新编译固件。依赖 `pip install edge-tts`、PATH 里有 `ffmpeg`、需要联网。旁边三个 `*_8k.wav` 是现有三句提示音。
+
+### 9.6 换服务器后要改的地址
+
+| 位置 | 现在的值 | 怎么改 |
+|---|---|---|
+| 固件 `config.h` 的 `WS_HOST` | `8.162.5.160` | 改成新 IP 后**重新编译并烧录**，否则板子连不上新服务器 |
+| 4G 模块 `air780ehv/main.lua` 的 `DEF_URL` | `ws://8.162.5.160:40000/` | 只是默认值，板子上电后会把 `config.h` 里的地址下发覆盖；板子固件改了它就跟着变 |
+| `devlog.js` | 默认旧 IP | 支持环境变量：PowerShell 里 `$env:HOST='47.112.149.119'` 后再运行 |
+| `fake-device.js`、`test-app.js` | 默认 `ws://127.0.0.1:8080` | `$env:WS='ws://47.112.149.119:40000'` |
+| `test-busy.js`、`test-signal-path.js`、`test-new-features.js` | 默认旧 IP | `$env:WS='ws://47.112.149.119:40000'` |
+| `test-reconnect.js` | WS 地址可用 `$env:WS` 覆盖，但登录和查询的 HTTP 地址写死 | 需要改文件 |
+| `analyze-rec.js`、`verify-new-features.js` | 写死旧 IP | 需要改文件 |
+| Android `WsClient.kt`、iOS `WSClient.swift` | 写死旧 IP | 改后重新打包 App |
+
+### 9.7 没放进仓库的东西（都还在 `E:\esoft\audio`）
+
+| 路径 | 是什么 | 为什么没放 |
+|---|---|---|
+| `esp32-dev\data\`、`arduino-cli\`、`sketchbook\libraries\`、`build\` | 编译工具链、板卡包、依赖库、编译产物 | 约 6.5GB、6 万多个文件 |
+| `xinsheng-esp32-dev.exe` | 完整开发环境自解压包 | 约 800MB，超过 GitHub 单文件 100MB 上限 |
+| `xinsheng-update-v2.zip` ~ `v28.8.zip`、`tools\xinsheng-update-v27.zip` | 历史版本升级包 | 共约 200MB，都已被 v28.9 覆盖；要回退某一版时去那里找 |
+| `mock-server\deploy*.js`、`inspect-server.js` | 一键部署 / 检查服务器的脚本 | **里面明文写着服务器 root 密码**，且指向已停用的旧节点 |
+| `mock-server\rec\` | 抓下来的通话录音 | 真实通话内容 |
+| `tools\7zip\`、`tools\update-stage\` | 打包用的 7-Zip 和暂存区 | 打升级包时才用 |
+| `项目总结与交接.md` | 最完整的项目历史，每个固件版本改了什么、踩过什么坑 | 未整理，想查某一版的来龙去脉看它 |
+| `hex\`、`nrf-audio\`、`jinagsan\`、`didi\`、`tools\nrf\`、`tools\xpack-arm-none-eabi-gcc-*\` | **另一个项目**：nRF52810 耳机/发射端固件 | 与心声无关，说明见 `jinagsan\交接提示词.md` |
+| `jadx\`、`jadx_out\`、`apk_extract\`、`app\`、`FCcall-0714.apk` | 最初分析协议时反编译第三方 App 的产物 | 与硬件无关 |
