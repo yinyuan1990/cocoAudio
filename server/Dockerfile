@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev
 COPY server.js ./
+COPY public ./public
 ENV PORT=8080
 ENV MODE=echo
 EXPOSE 8080
